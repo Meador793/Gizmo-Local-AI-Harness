@@ -234,8 +234,10 @@ const addSkills = files => work('that skill', async () => {
   for (const root of roots) {
     const md = files.find(f => f.rel.toLowerCase() === (root + 'skill.md').toLowerCase());
     const named = (await md.file.text()).match(/^name:\s*["']?([^"'\r\n]+)/m)?.[1];
-    const name = slug(root.split('/').filter(Boolean).pop() || named || 'skill');
-    for (const f of files.filter(f => f.rel.startsWith(root) && f.file.size < 20e6))
+    // a skill's own name first: a folder downloaded from GitHub is often called name-main
+    const name = slug(named || root.split('/').filter(Boolean).pop() || 'skill');
+    for (const f of files.filter(f => f.rel.startsWith(root) && f.file.size < 20e6
+                                 && !f.rel.slice(root.length).split('/').some(x => x.startsWith('.') || x === '__pycache__')))
       await upload('skills', `${name}/${f === md ? 'SKILL.md' : f.rel.slice(root.length)}`, f.file);
   }
   refresh();

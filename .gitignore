@@ -6,7 +6,8 @@ app/memory.json
 app/saved/
 app/models/
 app/knowledge/
-app/skills/
+app/skills/*
+!app/skills/icm-architect/
 app/.server.json
 *.onnx
 *.onnx.json

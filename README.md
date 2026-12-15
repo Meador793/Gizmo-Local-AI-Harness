@@ -5,6 +5,7 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Type or talk:** text replies by default; turn on the microphone and the voice in Settings.
 - **Tools:** weather, stock market prices and news, web search, and reading web pages.
 - **Your own files:** add notes, PDFs and pictures as knowledge, attach them to a conversation, or add skills (folders with a `SKILL.md`).
+- **Skills:** drop a skill folder (one with a `SKILL.md`) into Settings → Skills; Gizmo reads its `SKILL.md` and any reference files it points to. Comes with [icm-architect](https://github.com/RinDig/icm-architect): ask Gizmo to "ICM this" or "build me a workspace for…".
 - **Conversations:** each launch starts a fresh one and saves the last. Saved conversations sit on the right, where you can pin or delete them.
 - **Any Ollama model:** pick one from the menu, or drop in a `.gguf` file.
 - **Your own backgrounds:** put photos in `app/web/bg`.
@@ -108,4 +109,4 @@ To rebuild the three downloads, run `./build-release.sh` and copy `dist/*.zip` i
 
 ## License
 
-[MIT](LICENSE) for Gizmo's own code. The libraries and models it installs keep their own licenses: for example, the Piper voice library is GPL-3.0-or-later, and the AI model, voice and speech models each have their own terms.
+[MIT](LICENSE) for Gizmo's own code. The bundled [icm-architect](https://github.com/RinDig/icm-architect) skill is by Jake Van Clief (RinDig), MIT licensed (its own `LICENSE` is in `app/skills/icm-architect`). The libraries and models it installs keep their own licenses: for example, the Piper voice library is GPL-3.0-or-later, and the AI model, voice and speech models each have their own terms.

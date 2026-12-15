@@ -292,7 +292,14 @@ def use_skill(name: str, file: str = "") -> str:
     target = (folder / (file or "SKILL.md")).resolve()
     if folder.parent != SKILLS.resolve() or folder not in target.parents or not target.is_file():
         return f"There is no skill file {name}/{file or 'SKILL.md'}."
-    return target.read_text(encoding="utf-8", errors="replace")[:8000]
+    text = target.read_text(encoding="utf-8", errors="replace")[:60000]
+    if not file:  # name the skill's other files, so the links in SKILL.md can be followed
+        others = sorted(f.relative_to(folder).as_posix() for f in folder.rglob("*") if f.is_file()
+                        and f.name != "SKILL.md" and not any(x.startswith(".") for x in f.relative_to(folder).parts))
+        if others:
+            text += ("\n\nOther files in this skill. Read one with use_skill, giving its path as file:\n"
+                     + "\n".join(others[:200]))
+    return text
 
 
 def car():
