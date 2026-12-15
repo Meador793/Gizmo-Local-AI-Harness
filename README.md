@@ -11,13 +11,13 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 
 ## Download
 
-Get the newest version from **[Releases](https://github.com/Meador793/gizmo-desktop/releases/latest)**:
+Download the one for your computer:
 
 | Your computer | Download |
 |---|---|
-| Windows 10 or 11 (64-bit) | `Gizmo-Windows.zip` |
-| Mac with Apple Silicon (M1, M2, M3, M4…) | `Gizmo-Mac-Apple-Silicon.zip` |
-| Mac with an Intel chip | `Gizmo-Mac-Intel.zip` |
+| Windows 10 or 11 (64-bit) | [Gizmo-Windows.zip](https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Windows.zip) |
+| Mac with Apple Silicon (M1, M2, M3, M4…) | [Gizmo-Mac-Apple-Silicon.zip](https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Mac-Apple-Silicon.zip) |
+| Mac with an Intel chip | [Gizmo-Mac-Intel.zip](https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Mac-Intel.zip) |
 
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" means Apple Silicon; "Processor: Intel" means Intel.
 
@@ -75,7 +75,7 @@ skills.py ── tools the model can call: weather, stocks, web search, pages, y
 Ollama ── runs the AI model on your computer
 ```
 
-- **AI:** Ollama, default model `qwen3.5:4b`, 16,000-token context, thinking off unless you turn it on. Each message only gets the tools it's about, so small models don't call tools at random.
+- **AI:** Ollama, default model `qwen3.5:4b`, 250,000-token context (or the model's own limit, if smaller), thinking off unless you turn it on. Each message only gets the tools it's about, so small models don't call tools at random.
 - **Ears:** Silero voice detection (from openWakeWord) and [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `base.en`, on your computer. Anything that doesn't start with "Hey Gizmo" is thrown away.
 - **Voice:** [Piper](https://github.com/OHF-Voice/piper1-gpl) `en_US-lessac-medium` at a normal speaking pace.
 - **Web:** search results from DuckDuckGo. Page reading refuses local and home-network addresses.
@@ -104,7 +104,7 @@ venv/bin/python server.py
 
 (On Windows use `venv\Scripts\python`.) `server.py` opens the window. Settings live in `app/settings.json`.
 
-To build the three downloads into `dist/`, run `./build-release.sh`.
+To rebuild the three downloads, run `./build-release.sh` and copy `dist/*.zip` into `downloads/`.
 
 ## License
 

@@ -20,7 +20,7 @@ VOICE = HERE / "en_US-lessac-medium.onnx"
 MODEL = skills.SETTINGS.get("model") or "qwen3.5:4b-q4_K_M"
 NAME = skills.SETTINGS.get("name") or "Gizmo"
 RATE, FRAME = 16000, 1280  # 80 ms frames
-CONTEXT = 16000  # most tokens Gizmo reads at once: instructions, files and recent messages
+CONTEXT = 250000  # most tokens Gizmo reads at once, or the model's own limit if smaller
 RECENT = 10  # fewer is faster; past messages the model sees each turn
 SYSTEM = (f"You are {NAME}, a friendly assistant. Give "
           "the short summary by default: one or two short sentences in easy everyday words, with no "
@@ -154,7 +154,11 @@ def main():
     # "brain" is another computer running Ollama; empty means this one.
     brain = ollama.Client(host=skills.SETTINGS.get("brain") or None, timeout=120)
     # fail now if Ollama is unreachable or the model is missing; older Ollama lists no abilities
-    caps = set(brain.show(MODEL).capabilities or []) or {"tools", "thinking"}
+    info = brain.show(MODEL)
+    caps = set(info.capabilities or []) or {"tools", "thinking"}
+    # older Ollama doesn't cap the context at what the model was trained for, and a bigger one only wastes memory
+    trained = [v for k, v in (info.modelinfo or {}).items() if k.endswith(".context_length")]
+    context = min([CONTEXT, *trained])
     # Thinking is off unless turned on in the app: it makes a small model much slower to answer.
     no_think = {"think": bool(skills.SETTINGS.get("think"))} if "thinking" in caps else {}
 
@@ -180,7 +184,7 @@ def main():
         extra = {"tools": tools} if tools else {}
         extra.update(no_think)
         # Ollama's default is only a few thousand tokens; the same size every turn, so the model never reloads
-        extra["options"] = {"num_ctx": CONTEXT}
+        extra["options"] = {"num_ctx": context}
         return prompt, extra
 
     def warm_up():  # load the model and read the instructions now, so the first question doesn't wait on them
