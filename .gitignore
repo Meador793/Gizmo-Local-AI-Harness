@@ -1,0 +1,14 @@
+__pycache__/
+venv/
+uv/
+dist/
+app/memory.json
+app/saved/
+app/models/
+app/knowledge/
+app/skills/
+app/.server.json
+*.onnx
+*.onnx.json
+# your own background photos: add them to app/web/bg on your computer
+app/web/bg/*.jpg

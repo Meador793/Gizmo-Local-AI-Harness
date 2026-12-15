@@ -1,0 +1,439 @@
+"""Things Gizmo can do: weather (Open-Meteo), stocks, web search and pages, your files and skills."""
+import json
+import os
+import queue
+import random
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+_file = HERE / "settings.json"
+SETTINGS = json.loads(_file.read_text(encoding="utf-8-sig")) if _file.exists() else {}
+moves = []  # drive commands that wait until the robot stops talking
+_car = None
+PINS = {"left": (17, 27), "right": (23, 24)}  # GPIO numbers: (forward, backward)
+
+
+def fetch(url, **params):
+    with urllib.request.urlopen(f"{url}?{urllib.parse.urlencode(params)}", timeout=10) as r:
+        return json.load(r)
+
+
+def sky(code):
+    for top, words in [(0, "clear"), (3, "partly cloudy or overcast"), (48, "foggy"), (67, "rainy"),
+                       (77, "snowy"), (82, "rain showers"), (86, "snow showers"), (99, "thunderstorms")]:
+        if code <= top:
+            return words
+    return "unknown"
+
+
+def get_weather(city: str = "") -> str:
+    """Get today's and tomorrow's weather.
+
+    Args:
+        city: City name, optionally followed by a comma and state. Empty means the user's home city.
+    """
+    city = city or SETTINGS.get("city", "")
+    if not city:
+        return "No city given. Ask the user which city."
+    name, _, region = (part.strip() for part in city.partition(","))
+    found = fetch("https://geocoding-api.open-meteo.com/v1/search", name=name, count=10).get("results")
+    if not found:
+        return f"No place called {city}."
+    place = next((p for p in found if region and p.get("admin1", "").lower() == region.lower()), found[0])
+    w = fetch("https://api.open-meteo.com/v1/forecast",
+              latitude=place["latitude"], longitude=place["longitude"],
+              current="temperature_2m,weather_code",
+              daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+              temperature_unit="fahrenheit", forecast_days=2, timezone="auto")
+    now, day = w["current"], w["daily"]
+    lines = [f"{place['name']}, {place.get('admin1', '')}. Now {now['temperature_2m']} F, {sky(now['weather_code'])}."]
+    for i, label in enumerate(["Today", "Tomorrow"]):
+        lines.append(f"{label}: {sky(day['weather_code'][i])}, high {day['temperature_2m_max'][i]} F, "
+                     f"low {day['temperature_2m_min'][i]} F, "
+                     f"{day['precipitation_probability_max'][i]}% chance of precipitation.")
+    return " ".join(lines)
+
+
+INDEXES = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq", "^RUT": "Russell 2000"}
+
+
+def web(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})  # Yahoo refuses requests without one
+    with urllib.request.urlopen(request, timeout=10) as r:
+        return r.read()
+
+
+def get_stocks(symbols: str = "") -> str:
+    """Get stock market prices: the top indexes, or the stocks named.
+
+    Args:
+        symbols: Ticker symbols separated by commas, like "AAPL, TSLA". Empty means the top indexes.
+    """
+    # shortcut: Yahoo's free, unofficial feed; switch to a paid quote service if it stops answering
+    wanted = {s.strip().upper(): s.strip().upper() for s in symbols.split(",") if s.strip()} or INDEXES
+    lines = []
+    for symbol, name in wanted.items():
+        try:
+            meta = json.loads(web("https://query1.finance.yahoo.com/v8/finance/chart/"
+                                  f"{urllib.parse.quote(symbol)}?range=1d&interval=1d"))["chart"]["result"][0]["meta"]
+            now, before = meta["regularMarketPrice"], meta["chartPreviousClose"]
+            lines.append(f"{name} {now:,.2f}, {'up' if now >= before else 'down'} {abs(now - before) / before:.1%} today.")
+        except Exception as error:
+            print("Stocks:", symbol, error)
+            lines.append(f"No price found for {name}.")
+    return " ".join(lines)
+
+
+def _text(html):
+    """The readable words of a web page."""
+    from html.parser import HTMLParser
+
+    class Words(HTMLParser):
+        skip, out = 0, []
+
+        def handle_starttag(self, tag, attrs):
+            self.skip += tag in ("script", "style", "noscript", "svg", "head")
+
+        def handle_endtag(self, tag):
+            self.skip -= tag in ("script", "style", "noscript", "svg", "head") and self.skip > 0
+
+        def handle_data(self, data):
+            if not self.skip:
+                self.out.append(data)
+
+    w = Words()
+    w.out = []
+    w.feed(html)
+    return " ".join(" ".join(w.out).split())
+
+
+def web_search(query: str) -> str:
+    """Search the internet. Use it for anything current or that you don't know.
+
+    Args:
+        query: What to search for, in a few words.
+    """
+    # shortcut: DuckDuckGo's plain HTML page, no key needed; switch to a search API if it starts refusing
+    html = web("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})).decode("utf-8", "replace")
+    found = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', html, re.S)
+    results = []
+    for link, title, snippet in found[:5]:
+        link = urllib.parse.unquote(re.search(r"uddg=([^&]+)", link)[1]) if "uddg=" in link else link
+        results.append(f"{_text(title)}: {_text(snippet)} ({link})")
+    return "\n".join(results) or "No results found."
+
+
+def read_webpage(url: str) -> str:
+    """Read the words on a web page.
+
+    Args:
+        url: The page's full address, starting with http:// or https://.
+    """
+    import ipaddress
+    import socket
+    parts = urllib.parse.urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "That is not a web address."
+    for info in socket.getaddrinfo(parts.hostname, None):  # public sites only: never this computer or the home network
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            return "Gizmo only reads public web pages."
+    # shortcut: the first 6,000 characters, so a small model isn't overrun
+    return _text(web(url).decode("utf-8", "replace"))[:6000] or "The page had no readable text."
+
+
+def get_stock_news() -> str:
+    """Get the latest stock market news headlines."""
+    from xml.etree import ElementTree
+    items = ElementTree.fromstring(web("https://finance.yahoo.com/news/rssindex")).iter("item")
+    return " | ".join(item.findtext("title", "").strip() for _, item in zip(range(5), items)) or "No news found."
+
+
+APP = False  # True when the Gizmo app runs us: it sends typed messages and shows streamed replies
+_typed = queue.Queue()  # messages typed in the app
+_listening = False
+
+
+def _read_app():
+    """Each line from the app is JSON: a reply, {"typed": text} or {"attached": [file names]}."""
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(msg, dict) and "typed" in msg:
+            _typed.put(str(msg["typed"]))
+        elif isinstance(msg, dict) and "attached" in msg:
+            ATTACHED[:] = [str(n) for n in msg["attached"]]
+
+
+def listen_to_app():
+    global _listening
+    if APP and not _listening:
+        _listening = True
+        threading.Thread(target=_read_app, daemon=True).start()
+
+
+def wait_typed(timeout=None):
+    """Wait for a message typed in the app ("" after the timeout)."""
+    try:
+        return _typed.get(timeout=timeout)
+    except queue.Empty:
+        return ""
+
+
+def typed():
+    """A message typed in the app, or None."""
+    try:
+        return _typed.get_nowait()
+    except queue.Empty:
+        return None
+
+
+KNOWLEDGE = HERE / "knowledge"  # files and pictures the user added
+READ = KNOWLEDGE / ".read"  # text taken from PDFs and pictures, so each is read only once
+SKILLS = HERE / "skills"  # one folder per skill, each with a SKILL.md
+TEXT = {".txt", ".md", ".csv", ".json"}
+PICTURES = {".png", ".jpg", ".jpeg", ".webp"}
+COMMON = {"the", "and", "for", "are", "was", "what", "with", "that", "this", "you", "your", "have", "from",
+          "how", "can", "does", "about", "tell", "my", "is", "of", "to", "in", "on", "it", "do", "me"}
+
+
+def prepare_knowledge(describe):
+    """Turn new PDFs and pictures into text. describe(path) returns a picture's text, or None to skip it."""
+    if not KNOWLEDGE.exists():
+        return
+    READ.mkdir(exist_ok=True)
+    for f in sorted(KNOWLEDGE.iterdir()):
+        out, kind = READ / (f.name + ".txt"), f.suffix.lower()
+        if not f.is_file() or kind in TEXT or out.exists():
+            continue
+        try:
+            if kind == ".pdf":
+                from pypdf import PdfReader
+                text = "\n".join(page.extract_text() or "" for page in PdfReader(f).pages)
+            elif kind in PICTURES:
+                print("Reading picture:", f.name)
+                text = describe(f)
+            else:
+                continue
+        except Exception as error:  # one bad file shouldn't stop Gizmo
+            print("Couldn't read", f.name, error)
+            continue
+        if text:
+            out.write_text(text, encoding="utf-8")
+
+
+def _words(text):
+    return set(re.findall(r"[a-z0-9]{2,}", text.lower())) - COMMON
+
+
+def _chunks():
+    for f in sorted(KNOWLEDGE.glob("*")):
+        source = f if f.suffix.lower() in TEXT else READ / (f.name + ".txt")
+        if f.is_file() and source.exists():
+            words = source.read_text(encoding="utf-8", errors="replace").split()
+            for i in range(0, max(len(words), 1), 150):  # overlapping pieces of 200 words
+                yield f.name, " ".join(words[i:i + 200])
+
+
+def search_knowledge(query: str) -> str:
+    """Search the files and pictures the user added to your knowledge.
+
+    Args:
+        query: What to look for, in a few words.
+    """
+    # shortcut: word matching, not embeddings; fine for a few hundred pages, use an embedding model past that
+    want = _words(query)
+    scored = sorted(((len(want & _words(text)), i, name, text) for i, (name, text) in enumerate(_chunks())), reverse=True)
+    hits = [f"From {name}: {text}" for score, _, name, text in scored[:3] if score]
+    return "\n\n".join(hits) or "Nothing in the user's files matches that."
+
+
+ATTACHED = list(SETTINGS.get("attached", []))  # knowledge files kept in the conversation
+
+
+def attached_text(limit=24000):
+    """The full text of the knowledge files the user attached."""
+    parts = []
+    for name in ATTACHED:
+        f = KNOWLEDGE / Path(name).name  # names come from the app: never leave the folder
+        source = f if f.suffix.lower() in TEXT else READ / (f.name + ".txt")
+        body = (source.read_text(encoding="utf-8", errors="replace") if source.exists()
+                else "(Not read yet. Gizmo reads it the next time it starts.)")
+        parts.append(f"### {f.name}\n{body}")
+    # shortcut: cut at 24,000 characters so a small model's memory isn't overrun; raise with a bigger model
+    return "\n\n".join(parts)[:limit]
+
+
+def skill_list():
+    """(name, description) of each skill folder that has a SKILL.md."""
+    found = []
+    for md in sorted(SKILLS.glob("*/SKILL.md")):
+        desc = re.search(r"^description:\s*(.+)$", md.read_text(encoding="utf-8", errors="replace")[:3000], re.M)
+        found.append((md.parent.name, desc[1].strip().strip("\"'") if desc else ""))
+    return found
+
+
+def use_skill(name: str, file: str = "") -> str:
+    """Read one of the user's skills before doing a task it covers.
+
+    Args:
+        name: The skill's name, from the list in your instructions.
+        file: Optional. Another file inside that skill, if its SKILL.md mentions one.
+    """
+    folder = (SKILLS / name).resolve()
+    target = (folder / (file or "SKILL.md")).resolve()
+    if folder.parent != SKILLS.resolve() or folder not in target.parents or not target.is_file():
+        return f"There is no skill file {name}/{file or 'SKILL.md'}."
+    return target.read_text(encoding="utf-8", errors="replace")[:8000]
+
+
+def car():
+    global _car
+    if _car is None:
+        from gpiozero import Motor, Robot  # Raspberry Pi only
+        _car = Robot(left=Motor(*PINS["left"]), right=Motor(*PINS["right"]))
+    return _car
+
+
+def drive(direction: str, seconds: float = 1.0) -> str:
+    """Drive the robot car a short distance.
+
+    Args:
+        direction: "forward", "backward", "left" or "right".
+        seconds: How long to move, at most 2.
+    """
+    if direction not in ("forward", "backward", "left", "right"):
+        return "Unknown direction."
+    if len(moves) >= 5:
+        return "Too many moves at once."
+    # shortcut: no obstacle sensor, so every move is capped at 2 s; add one before allowing longer runs
+    moves.append((direction, min(max(float(seconds), 0.2), 2.0)))
+    return f"The car will move {direction} after you answer."
+
+
+def roll():
+    try:
+        while moves:
+            direction, seconds = moves.pop(0)
+            try:
+                getattr(car(), direction)(SETTINGS.get("speed", 0.6))
+                time.sleep(seconds)
+            finally:
+                car().stop()  # also runs on Ctrl+C
+    finally:
+        moves.clear()
+
+
+exploring_until = 0.0  # 0 means standing still
+ROAM_EVERY = 2 * 60 * 60
+next_roam = time.monotonic() + ROAM_EVERY  # sits still after start-up
+_eyes = None  # front distance sensor
+_turn, _turn_until = "left", 0.0
+
+
+def explore():
+    global _eyes, exploring_until, next_roam
+    next_roam = time.monotonic() + ROAM_EVERY  # set first: a broken sensor isn't retried nonstop
+    car()
+    if _eyes is None:
+        from gpiozero import DistanceSensor
+        _eyes = DistanceSensor(echo=6, trigger=5)
+    exploring_until = time.monotonic() + 60 * SETTINGS.get("roam_minutes", 10)
+
+
+def halt():
+    if _car:
+        _car.stop()
+
+
+def stop_exploring():
+    global exploring_until
+    exploring_until = 0.0
+    halt()
+
+
+def wander_step():
+    """Roam on schedule, then park. Call many times a second; it never blocks."""
+    global _turn, _turn_until
+    try:
+        now = time.monotonic()
+        if SETTINGS.get("car") and now >= next_roam:
+            explore()
+        if not exploring_until:
+            return
+        speed = SETTINGS.get("speed", 0.6)
+        # Time's up: keep going to the next thing and stop there (or give up after a minute).
+        # shortcut: one front sensor can't tell a wall from a couch; needs more sensors or a camera
+        if now >= exploring_until and (_eyes.distance < 0.35 or now >= exploring_until + 60):
+            stop_exploring()
+        elif now < _turn_until:
+            getattr(car(), _turn)(speed)
+        elif now % 7 >= 5:  # rest 2 s in every 7, so motor noise can't drown out "Hey Gizmo"
+            halt()
+        elif _eyes.distance < 0.35:  # metres
+            if now - _turn_until > 1:  # still boxed in: keep turning the same way
+                _turn = random.choice(["left", "right"])
+            _turn_until = now + 0.8
+            getattr(car(), _turn)(speed)
+        else:
+            car().forward(speed)
+    except Exception as error:
+        print("Exploring stopped:", error)
+        stop_exploring()
+
+
+def after_turn():
+    """Run any drive moves that were asked for. Returns a problem to say, or None."""
+    try:
+        roll()
+    except Exception as error:
+        print("Motors:", error)
+        return "My motors did not respond."
+    return None
+
+
+# Which tools each kind of message may need. Offering every tool on every message makes a small model call them
+# at random and costs reading time before the first word.
+# shortcut: keyword matching; a model good at choosing tools could be offered them all instead
+TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbrella|jacket|degrees", ["get_weather"]),
+          (r"\b(search|look up|google|internet|online|web|website|latest|current|happening|who (is|won)|news)\b", ["web_search"]),
+          (r"https?://|www\.|\b\w+\.(com|org|net|gov|edu|io)\b|\b(page|article|link)\b", ["web_search", "read_webpage"]),
+          (r"stock|market|\bdow\b|nasdaq|s&p|shares|ticker|russell|invest", ["get_stocks", "get_stock_news"]),
+          (r"\bnews\b", ["get_stock_news"]),
+          (r"\b(files?|notes?|documents?|pdfs?|pictures?|photos?|receipts?|look up|find)\b", ["search_knowledge"]),
+          (r"\b(drive|forward|backward|turn|move)\b", ["drive"])]
+
+
+def tools_for(text):
+    """Only the tools a message is about."""
+    names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
+    if any(_words(text) & _words(f"{name} {desc}") for name, desc in skill_list()):
+        names.add("use_skill")
+    return [f for f in TOOLS if f.__name__ in names]
+
+
+TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill]
+         + ([drive] if SETTINGS.get("car") else []))
+
+
+def run(name, args):
+    try:
+        return next(f for f in TOOLS if f.__name__ == name)(**args)
+    except Exception as error:  # the model hears the failure instead of the robot crashing
+        print(name, "failed:", error)
+        return f"{name} failed. Tell the user it did not work."
+
+
+if __name__ == "__main__":  # motor test: put the wheels off the ground first
+    for way in ("forward", "backward", "left", "right"):
+        input(f"Press Enter to test {way}...")
+        drive(way, 0.5)
+        roll()

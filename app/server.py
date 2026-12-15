@@ -1,0 +1,443 @@
+"""Gizmo's own window: a small web server that only this computer can reach, with Gizmo running behind it.
+
+Double-click the Gizmo icon (or run: venv\\Scripts\\pythonw.exe server.py, or venv/bin/python server.py on a Mac). A second launch just opens another window.
+"""
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from queue import Empty, Queue
+
+HERE = Path(__file__).resolve().parent
+WEB = HERE / "web"
+SETTINGS = HERE / "settings.json"
+MEMORY = HERE / "memory.json"
+STATE = HERE / ".server.json"  # port and key of a running Gizmo, so a second launch reuses it
+FOLDERS = {"saved": HERE / "saved", "skills": HERE / "skills", "knowledge": HERE / "knowledge", "models": HERE / "models"}
+TOKEN = secrets.token_urlsafe(24)  # every API call must carry it: other web pages can't reach Gizmo
+# The console Python, never pythonw, so Gizmo's output reaches this server; hidden all the same.
+PYTHON = str(Path(sys.executable).with_name("python.exe")) if Path(sys.executable).name.lower() == "pythonw.exe" else sys.executable
+ROBOT = shlex.split(os.environ["GIZMO_ROBOT"]) if os.environ.get("GIZMO_ROBOT") else [PYTHON, "-X", "utf8", "-u", "robot.py", "--app"]
+HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+OLLAMA = os.environ.get("GIZMO_OLLAMA", "http://127.0.0.1:11434")  # tests point this at a stand-in
+
+lock = threading.Lock()
+lines, listeners = [], []  # what Gizmo printed since it last started, and the open windows' event streams
+proc = None
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(patch):
+    s = load_settings()
+    s.update(patch)
+    tmp = SETTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s, indent=2), encoding="utf-8")
+    tmp.replace(SETTINGS)  # in one step, so a crash can't leave half a file
+    return s
+
+
+def broadcast(line):
+    with lock:
+        lines.append(line)
+        del lines[:-3000]
+        for q in listeners:
+            q.put(line)
+
+
+def start():
+    global proc
+    with lock:
+        if proc and proc.poll() is None:
+            return
+        lines.clear()
+    broadcast("@@starting")
+    p = proc = subprocess.Popen(ROBOT, cwd=HERE, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                bufsize=1, creationflags=HIDDEN)
+
+    def pump():
+        for line in p.stdout:
+            broadcast(line.rstrip("\r\n"))
+        code = p.wait()
+        if p is proc:  # not one we stopped on purpose
+            broadcast(f"@@exit {code}")
+
+    threading.Thread(target=pump, daemon=True).start()
+
+
+def stop():
+    global proc
+    p, proc = proc, None
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+def save_conversation():
+    """Copy what Gizmo remembers into saved/. Returns False when there is nothing to save."""
+    try:
+        history = json.loads(MEMORY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        history = []
+    if not history:
+        return False
+    FOLDERS["saved"].mkdir(exist_ok=True)
+    who = {"user": "You", "assistant": "Robot"}
+    (FOLDERS["saved"] / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.txt").write_text(
+        "\n".join(f"{who.get(m['role'], m['role'])}: {m['content']}" for m in history), encoding="utf-8")
+    return True
+
+
+def restart():
+    """Every (re)start is a new conversation: the old one is saved first, so the window and Gizmo's memory match."""
+    stop()  # so Gizmo can't write the old memory back
+    save_conversation()
+    if MEMORY.exists():
+        trash(MEMORY)
+    start()
+
+
+def tell(msg):
+    """Send one message to Gizmo. False if it isn't running."""
+    p = proc
+    if not p or p.poll() is not None:
+        return False
+    try:
+        p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+        return True
+    except OSError:
+        return False
+
+
+def models():
+    try:
+        with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=5) as r:
+            return [m["name"] for m in json.load(r)["models"]]
+    except Exception:
+        return None
+
+
+def ensure_ollama():
+    if models() is not None:
+        return
+    try:  # installed but not running: start it
+        subprocess.Popen(["ollama", "serve"], creationflags=HIDDEN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return
+    for _ in range(20):
+        time.sleep(0.5)
+        if models() is not None:
+            return
+
+
+_devices = None
+
+
+def devices(refresh=False):
+    global _devices
+    if _devices is None or refresh:
+        try:
+            out = subprocess.run([PYTHON, "-X", "utf8", "robot.py", "--devices"], cwd=HERE, capture_output=True,
+                                 text=True, timeout=60, creationflags=HIDDEN).stdout
+            _devices = json.loads(out.strip().splitlines()[-1])
+        except Exception:
+            _devices = {"input": [], "output": []}
+    return _devices
+
+
+PHOTO = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.jpg")  # background file names: lowercase words joined by dashes
+
+
+def safe(name):
+    """One file or folder name, never a path that leaves its folder."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name)).strip(" .")
+    return name[:120] or "file"
+
+
+def listing(kind):
+    folder = FOLDERS[kind]
+    if not folder.exists():
+        return []
+    items = [f for f in folder.iterdir() if not f.name.startswith(".")]
+    if kind == "skills":
+        return sorted(f.name for f in items if f.is_dir())
+    return sorted((f.name for f in items if f.is_file()), reverse=kind == "saved")
+
+
+def trash(path):
+    from send2trash import send2trash  # the Recycle Bin, so nothing is lost by mistake
+    send2trash(str(path))
+
+
+def state(refresh=False):
+    s = load_settings()
+    have = listing("knowledge")
+    s["attached"] = [n for n in s.get("attached", []) if n in have]
+    return {"settings": s, "devices": devices(refresh), "models": models(), "running": bool(proc and proc.poll() is None),
+            "saved": [{"name": n, "first": first_line(n)} for n in listing("saved")],
+            "pinned": [n for n in s.get("pinned", []) if (FOLDERS["saved"] / n).exists()],
+            "skills": listing("skills"), "knowledge": have}
+
+
+def first_line(name):
+    """What the user said first in a saved conversation, as its title."""
+    try:
+        with open(FOLDERS["saved"] / name, encoding="utf-8") as f:
+            for _, text in zip(range(50), f):
+                if text.startswith("You: "):
+                    return text[5:].strip()[:80]
+    except OSError:
+        pass
+    return ""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, code, body=b"", kind="application/json"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode() if kind == "application/json" else str(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def allowed(self):
+        port = self.server.server_address[1]
+        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return False  # stops other sites reaching Gizmo through a look-alike address
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        return not self.path.startswith("/api/") or secrets.compare_digest(
+            self.headers.get("X-Gizmo") or query.get("t", [""])[0], TOKEN)
+
+    def body(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(size) or b"{}")
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.send(403, {"error": "not allowed"})
+        url = urllib.parse.urlparse(self.path)
+        path, query = url.path, urllib.parse.parse_qs(url.query)
+        if path == "/":
+            return self.send(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/gizmo.js":
+            return self.send(200, (WEB / "gizmo.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path == "/bg/list.json":  # whatever photos are in web/bg, so people can add their own
+            return self.send(200, {"names": sorted(f.stem for f in (WEB / "bg").glob("*.jpg") if PHOTO.fullmatch(f.name))})
+        if PHOTO.fullmatch(path[4:]) and path.startswith("/bg/") and (WEB / path[1:]).exists():
+            return self.send(200, (WEB / path[1:]).read_bytes(), "image/jpeg")
+        if path == "/api/ping":
+            return self.send(200, {"ok": True})
+        if path == "/api/state":
+            return self.send(200, state("refresh" in query))
+        if path.startswith("/api/saved/"):
+            f = FOLDERS["saved"] / safe(urllib.parse.unquote(path[len("/api/saved/"):]))
+            return self.send(200, f.read_bytes(), "text/plain; charset=utf-8") if f.is_file() else self.send(404, {})
+        if path == "/api/events":
+            return self.events()
+        self.send(404, {"error": "not found"})
+
+    def events(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        q = Queue()
+        with lock:
+            backlog = list(lines)
+            listeners.append(q)
+        try:
+            for line in ["@@replay"] + backlog:
+                self.wfile.write(f"data: {line}\n\n".encode())
+            self.wfile.flush()
+            while True:
+                try:
+                    self.wfile.write(f"data: {q.get(timeout=15)}\n\n".encode())
+                except Empty:
+                    self.wfile.write(b": still here\n\n")
+                self.wfile.flush()
+        except OSError:
+            pass  # the window closed
+        finally:
+            with lock:
+                listeners.remove(q)
+
+    def do_POST(self):
+        if not self.allowed():
+            return self.send(403, {"error": "not allowed"})
+        url = urllib.parse.urlparse(self.path)
+        path, query = url.path, urllib.parse.parse_qs(url.query)
+        if path == "/api/upload":
+            return self.upload(query)
+        msg = self.body()
+        if path == "/api/say":
+            return self.send(200 if tell({"typed": str(msg.get("text", ""))[:4000]}) else 409, {})
+        if path == "/api/settings":
+            save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think",
+                                                                   "speak", "listen", "city", "name")})
+            threading.Thread(target=restart, daemon=True).start()
+            return self.send(200, {})
+        if path == "/api/restart":
+            threading.Thread(target=restart, daemon=True).start()
+            return self.send(200, {})
+        if path == "/api/attach":
+            names = [n for n in msg.get("names", []) if n in listing("knowledge")]
+            save_settings({"attached": names})
+            tell({"attached": names})
+            return self.send(200, {"attached": names})
+        if path == "/api/save":
+            if not save_conversation():
+                return self.send(409, {"error": "There is nothing to save yet."})
+            return self.send(200, {})
+        if path == "/api/pin":
+            name = safe(msg.get("name", ""))
+            if not (FOLDERS["saved"] / name).exists():
+                return self.send(404, {})
+            pinned = [n for n in load_settings().get("pinned", []) if n != name] + ([name] if msg.get("pinned") else [])
+            save_settings({"pinned": pinned})
+            return self.send(200, {"pinned": pinned})
+        if path == "/api/fresh":
+            restart()
+            return self.send(200, {})
+        if path == "/api/delete":
+            kind, name = msg.get("kind"), safe(msg.get("name", ""))
+            if kind not in ("saved", "skills", "knowledge") or not (FOLDERS[kind] / name).exists():
+                return self.send(404, {})
+            trash(FOLDERS[kind] / name)
+            if kind == "saved":
+                save_settings({"pinned": [n for n in load_settings().get("pinned", []) if n != name]})
+            if kind == "knowledge":
+                (FOLDERS["knowledge"] / ".read" / f"{name}.txt").unlink(missing_ok=True)
+                attached = [n for n in load_settings().get("attached", []) if n != name]
+                save_settings({"attached": attached})
+                tell({"attached": attached})
+            return self.send(200, {})
+        if path == "/api/import-model":
+            return self.import_model(safe(msg.get("name", "")).lower(), msg.get("from", "FROM ./model.gguf"))
+        if path == "/api/quit":
+            self.send(200, {})
+            threading.Thread(target=quit_all, daemon=True).start()
+            return
+        self.send(404, {"error": "not found"})
+
+    def upload(self, query):
+        """A file the person dropped in, sent in its raw bytes and written in pieces so big models fit."""
+        kind = query.get("kind", [""])[0]
+        parts = [safe(p) for p in query.get("path", [""])[0].split("/") if p not in ("", ".", "..")]
+        if kind not in ("knowledge", "skills", "models") or not parts or (kind == "knowledge" and len(parts) != 1):
+            return self.send(400, {"error": "bad upload"})
+        dest = FOLDERS[kind].joinpath(*parts)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        left = int(self.headers.get("Content-Length") or 0)
+        with open(dest, "wb") as out:
+            while left > 0:
+                chunk = self.rfile.read(min(left, 8 << 20))
+                if not chunk:
+                    break
+                out.write(chunk)
+                left -= len(chunk)
+        if kind == "knowledge":  # read a replaced file again
+            (FOLDERS["knowledge"] / ".read" / f"{parts[0]}.txt").unlink(missing_ok=True)
+        self.send(200, {"name": parts[0]})
+
+    def import_model(self, name, source):
+        folder = FOLDERS["models"] / name
+        if not name or source not in ("FROM ./model.gguf", "FROM .") or not folder.is_dir():
+            return self.send(400, {"error": "bad model"})
+        (folder / "Modelfile").write_text(source + "\n", encoding="utf-8")
+        result = subprocess.run(["ollama", "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,
+                                text=True, errors="replace", creationflags=HIDDEN)
+        for line in (result.stdout + result.stderr).splitlines()[-20:]:
+            broadcast(line)
+        shutil.rmtree(folder, ignore_errors=True)  # our copy; Ollama keeps its own
+        self.send(200 if result.returncode == 0 else 500, {"name": name})
+
+
+server = None
+
+
+def quit_all():
+    stop()
+    STATE.unlink(missing_ok=True)
+    server.shutdown()
+
+
+def open_window(url):
+    if os.environ.get("GIZMO_NO_WINDOW"):
+        return
+    if os.name == "nt":  # Edge's app mode: a plain window with no tabs or address bar
+        for base in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", ""), os.environ.get("LOCALAPPDATA", "")):
+            edge = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            if edge.exists():
+                subprocess.Popen([str(edge), f"--app={url}", "--window-size=1200,820"])
+                return
+    if sys.platform == "darwin":  # Chrome's or Edge's app mode on a Mac, if either is installed
+        for name in ("Google Chrome", "Microsoft Edge"):
+            if Path(f"/Applications/{name}.app").exists():
+                subprocess.Popen(["open", "-na", name, "--args", f"--app={url}", "--window-size=1200,820"])
+                return
+    webbrowser.open(url)
+
+
+def already_running():
+    try:
+        old = json.loads(STATE.read_text())
+        request = urllib.request.Request(f"http://127.0.0.1:{old['port']}/api/ping", headers={"X-Gizmo": old["token"]})
+        urllib.request.urlopen(request, timeout=2).read()
+    except Exception:
+        return None
+    try:  # opening the app again starts a new conversation, like a first launch
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{old['port']}/api/fresh", data=b"{}",
+                               headers={"X-Gizmo": old["token"], "Content-Type": "application/json"}), timeout=15).read()
+    except Exception as error:
+        print("Could not start a new conversation:", error)
+    return f"http://127.0.0.1:{old['port']}/?t={old['token']}"
+
+
+def main():
+    global server
+    if url := already_running():
+        open_window(url)
+        return
+    server = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("GIZMO_PORT", 0))), Handler)
+    server.daemon_threads = True
+    port = server.server_address[1]
+    STATE.write_text(json.dumps({"port": port, "token": TOKEN}))
+    url = f"http://127.0.0.1:{port}/?t={TOKEN}"
+    print("Gizmo is at", url, flush=True)
+    threading.Thread(target=lambda: (ensure_ollama(), restart()), daemon=True).start()  # saves last time's chat, starts new
+    open_window(url)
+    try:
+        server.serve_forever()
+    finally:
+        stop()
+
+
+if __name__ == "__main__":
+    main()

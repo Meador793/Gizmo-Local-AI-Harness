@@ -1,0 +1,285 @@
+{
+const $ = id => document.getElementById(id);
+const KEY = new URLSearchParams(location.search).get('t') || '';  // the server's key, given in this window's address
+const EMPTY = $('empty');
+let live = null, attached = [], busy = false, running = false;
+const say = t => { $('status').textContent = t; };
+const log = t => { const l = $('log'); l.textContent = (l.textContent + t).slice(-30000); l.scrollTop = l.scrollHeight; };
+const ready = () => say($('listen').checked ? 'Ready. Type, or say "Hey Gizmo…"' : 'Ready. Type a message.');
+
+async function api(path, body, raw) {
+  const r = await fetch('/api/' + path, {method: body === undefined ? 'GET' : 'POST', headers: {'X-Gizmo': KEY},
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body)});
+  const kind = r.headers.get('Content-Type') || '';
+  const data = kind.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(data.error || `Gizmo said no (${r.status}).`);
+  return data;
+}
+
+// ---------- the conversation ----------
+function bubble(who, text) {
+  EMPTY.hidden = true;
+  const d = document.createElement('p');
+  d.className = 'msg ' + who;
+  d.dataset.who = who === 'you' ? 'You' : 'Gizmo';
+  d.textContent = text;
+  $('chat').append(d);
+  $('chat').scrollTop = $('chat').scrollHeight;
+  return d;
+}
+function note(text) { EMPTY.hidden = true; const d = document.createElement('p'); d.className = 'note'; d.textContent = text; $('chat').append(d); }
+function line(text) {  // one line Gizmo printed
+  if (text === '@@replay') { $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; live = null; return; }
+  if (text === '@@starting') {  // a new conversation: the last one was saved
+    $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; running = true; live = null;
+    say('Getting ready… you can type now.'); refresh().catch(() => {}); return;
+  }
+  if (text.startsWith('@@exit')) {
+    running = false; live = null;
+    say('Gizmo stopped. Open Details and errors in Settings, then press Restart.');
+    $('log').parentElement.open = true;
+    note('Gizmo stopped. The reason is in Settings, under Details and errors.');
+    return;
+  }
+  if (text.startsWith('@@tok ')) {  // a streamed piece of the reply
+    live = live || bubble('bot', '');
+    if (live.dataset.pending !== undefined) { live.textContent = ''; delete live.dataset.pending; }
+    live.textContent += JSON.parse(text.slice(6));
+    $('chat').scrollTop = $('chat').scrollHeight;
+  } else if (text === '@@end') { live = null; ready(); }
+  else if (text.startsWith('Loading: ')) say('Loading ' + text.slice(9));
+  else if (text.startsWith('You: ')) {  // show at once that Gizmo heard, before its first word
+    bubble('you', text.slice(5));
+    if (live?.dataset.pending !== undefined) live.remove();
+    live = bubble('bot', '…'); live.dataset.pending = '';
+    say('Gizmo is answering…');
+  } else if (text.startsWith('Robot: ')) {
+    if (live?.dataset.pending !== undefined) { live.textContent = text.slice(7); delete live.dataset.pending; live = null; }
+    else bubble('bot', text.slice(7));
+    if (text.startsWith('Robot: Ready.')) ready();
+    if (/^Robot: (Conversation saved|Saved conversations deleted)/.test(text)) refresh();
+  } else if (text.trim()) {
+    log(text + '\n');
+    if (live?.dataset.pending !== undefined && /error|Traceback|failed/i.test(text)) {  // a problem, not silence
+      live.textContent = 'Something went wrong: ' + text; delete live.dataset.pending; live = null;
+    }
+  }
+}
+function listen() {
+  const events = new EventSource('/api/events?t=' + encodeURIComponent(KEY));
+  events.onmessage = e => line(e.data);
+  events.onerror = () => say('Lost touch with Gizmo. Trying again…');  // EventSource reconnects by itself
+}
+$('say').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('msg').value.trim();
+  if (!text) return;
+  try { await api('say', {text}); $('msg').value = ''; }
+  catch { say('Gizmo is still starting. Try again in a moment.'); }
+};
+
+// ---------- settings ----------
+function fill(id, names, chosen, first) {
+  const sel = $(id);
+  sel.replaceChildren(...(first ? [new Option(first, '')] : []), ...names.map(n => new Option(n, n)));
+  sel.value = names.includes(chosen) ? chosen : (first ? '' : names[0] || '');
+}
+async function refresh(again) {
+  const st = await api('state' + (again ? '?refresh=1' : ''));
+  const s = st.settings;
+  fill('mic', st.devices.input, s.input, 'Computer default');
+  fill('out', st.devices.output, s.output, 'Computer default');
+  const names = st.models || [];
+  let model = s.model;
+  if (!names.includes(model)) model = names.find(n => /qwen.*:4b/.test(n)) || names.find(n => n.startsWith('qwen')) || names[0];
+  fill('model', names, model);
+  $('city').value = s.city || '';
+  $('speed').value = s.speech_speed || 1;
+  $('think').checked = !!s.think;
+  $('speak').checked = !!s.speak;
+  $('listen').checked = s.listen !== false;
+  $('nollama').hidden = st.models !== null;
+  $('pick').hidden = $('history').hidden = $('kcard').hidden = false;
+  attached = s.attached || [];
+  lists(st);
+  if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
+}
+const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'speak', 'listen', 'city'];
+async function saveSettings() {
+  await api('settings', {input: $('mic').value || null, output: $('out').value || null, model: $('model').value,
+    speech_speed: +$('speed').value, think: $('think').checked, speak: $('speak').checked, listen: $('listen').checked,
+    city: $('city').value.trim()});
+  say('Using your new settings…');
+}
+{
+  let soon;  // restart with new settings a moment after the last change
+  for (const id of SETTINGS) $(id).addEventListener('change', () => { clearTimeout(soon); soon = setTimeout(() => saveSettings().catch(e => say(e.message)), 700); });
+}
+$('go').onclick = () => api('restart', {}).then(() => say('Restarting…'));
+$('refresh').onclick = () => refresh(true);
+$('quit').onclick = async () => { await api('quit', {}).catch(() => {}); say('Gizmo has quit. You can close this window.'); };
+
+// ---------- conversations, skills and knowledge ----------
+function when(name) {
+  const m = name.match(/^(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/);
+  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : name;
+}
+function row(list, label, buttons, sub, open) {
+  const li = document.createElement('li'), s = document.createElement(open ? 'button' : 'span');
+  s.textContent = label;
+  if (sub) { const m = document.createElement('small'); m.textContent = sub; s.append(m); }
+  if (open) { s.className = 'open'; s.onclick = open; }
+  li.append(s, ...buttons.map(([text, fn, aria, pressed]) => {
+    const b = document.createElement('button');
+    b.className = 'quiet'; b.textContent = text; b.setAttribute('aria-label', aria); b.onclick = fn;
+    if (pressed !== undefined) b.setAttribute('aria-pressed', pressed);
+    return b;
+  }));
+  $(list).append(li);
+}
+function none(list, text) { const li = document.createElement('li'); li.className = 'none'; li.textContent = text; $(list).append(li); }
+async function remove(kind, name, what) {
+  try { await api('delete', {kind, name}); say(`Moved ${what} to the ${navigator.platform.startsWith('Mac') ? 'Trash' : 'Recycle Bin'}.`); }
+  catch (e) { say(`Couldn't delete ${what}.`); log(e.message + '\n'); }
+  refresh();
+}
+function lists(st) {
+  for (const id of ['pinlist', 'savedlist', 'skilllist', 'klist']) $(id).replaceChildren();
+  for (const {name: n, first} of st.saved) {
+    const pin = st.pinned.includes(n), title = first || 'Conversation';
+    row(pin ? 'pinlist' : 'savedlist', title, [
+      [pin ? 'Unpin' : 'Pin', () => setPin(n, !pin), `${pin ? 'Unpin' : 'Pin'} "${title}" from ${when(n)}`, pin],
+      ['Delete', () => remove('saved', n, 'that conversation'), `Delete "${title}" from ${when(n)}`]], when(n), () => view(n));
+  }
+  if (!st.pinned.length) none('pinlist', 'Pin a conversation to keep it here.');
+  if (st.saved.length === st.pinned.length) none('savedlist', 'No other saved conversations.');
+  for (const n of st.skills) row('skilllist', n, [['Delete', () => remove('skills', n, `the ${n} skill`), `Delete skill ${n}`]]);
+  if (!st.skills.length) none('skilllist', 'No skills yet.');
+  for (const n of st.knowledge) {
+    const on = attached.includes(n);
+    row('klist', n, [[on ? 'Attached' : 'Attach', () => setAttached(on ? attached.filter(a => a !== n) : [...attached, n]),
+      on ? `Take ${n} out of the conversation` : `Attach ${n} to the conversation`, on],
+    ['Delete', () => remove('knowledge', n, n), `Delete ${n}`]]);
+  }
+  if (!st.knowledge.length) none('klist', 'No files or pictures yet.');
+  chips();
+}
+async function setPin(name, pinned) {
+  try { await api('pin', {name, pinned}); say(pinned ? 'Pinned.' : 'Unpinned.'); }
+  catch (e) { say("Couldn't change that pin."); log(e.message + '\n'); }
+  refresh();
+}
+async function setAttached(names) {
+  attached = (await api('attach', {names})).attached;
+  refresh();
+}
+function chips() {
+  $('ctx').replaceChildren(...attached.map(n => {
+    const c = document.createElement('span'), x = document.createElement('button');
+    c.className = 'chip'; c.append(n);
+    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', `Take ${n} out of the conversation`);
+    x.onclick = () => setAttached(attached.filter(a => a !== n));
+    c.append(x); return c;
+  }));
+}
+async function view(n) {
+  let text;
+  try { text = await api('saved/' + encodeURIComponent(n)); } catch { say("Couldn't open that conversation."); return; }
+  $('chat').replaceChildren();
+  note(`Saved conversation from ${when(n)}`);
+  let who = null, said = '';
+  const flush = () => { if (who) bubble(who, said); };
+  for (const l of text.split(/\r?\n/)) {
+    const m = l.match(/^(You|Robot): (.*)$/);
+    if (m) { flush(); who = m[1] === 'You' ? 'you' : 'bot'; said = m[2]; } else if (who) said += '\n' + l;
+  }
+  flush();
+  say(`Showing the conversation from ${when(n)}. Type to carry on with Gizmo.`);
+}
+$('savec').onclick = () => api('save', {}).then(() => { say('Conversation saved.'); refresh(); }, e => say(e.message));
+$('fresh').onclick = () => api('fresh', {}).then(() => say('Conversation saved. Starting a new one…'), e => say(e.message));
+
+// ---------- files dropped in ----------
+async function gather(entry, path = '') {
+  if (entry.isFile) return [{file: await new Promise((ok, no) => entry.file(ok, no)), rel: path + entry.name}];
+  const reader = entry.createReader();
+  let all = [], batch;
+  do { batch = await new Promise((ok, no) => reader.readEntries(ok, no)); all = all.concat(batch); } while (batch.length);
+  return (await Promise.all(all.map(e => gather(e, path + entry.name + '/')))).flat();
+}
+const slug = s => s.toLowerCase().replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'my-model';
+const upload = (kind, path, file) => api(`upload?kind=${kind}&path=${encodeURIComponent(path)}`, file, true);
+async function work(what, fn) {  // one import at a time
+  if (busy) { say('Wait for the last item to finish.'); return; }
+  busy = true;
+  try { await fn(); } catch (e) { say(e.message || `Couldn't add ${what}.`); log((e.message || e) + '\n'); }
+  finally { busy = false; }
+}
+const KINDS = /\.(txt|md|csv|json|pdf|png|jpe?g|webp)$/i;
+const addKnowledge = (files, attach) => work('those files', async () => {
+  const ok = files.filter(f => KINDS.test(f.rel) && f.file.size < 200e6);
+  if (!ok.length) { say('Gizmo reads text, Markdown, CSV, JSON, PDF, PNG, JPG and WebP files.'); return; }
+  const names = [];
+  for (const [i, f] of ok.entries()) {
+    say(`Adding ${i + 1} of ${ok.length}…`);
+    names.push((await upload('knowledge', f.rel.split('/').pop(), f.file)).name);
+  }
+  if (attach) await setAttached([...new Set([...attached, ...names])]); else refresh();
+  say(attach ? `Attached ${names.length} file${names.length > 1 ? 's' : ''} to the conversation.`
+    : `Added ${names.length} item${names.length > 1 ? 's' : ''}. Gizmo reads pictures and PDFs when it restarts.`);
+});
+const addSkills = files => work('that skill', async () => {
+  const roots = files.filter(f => /(^|\/)SKILL\.md$/i.test(f.rel)).map(f => f.rel.slice(0, -'SKILL.md'.length));
+  if (!roots.length) { say('No SKILL.md found. A skill is a folder with a SKILL.md file inside.'); return; }
+  for (const root of roots) {
+    const md = files.find(f => f.rel.toLowerCase() === (root + 'skill.md').toLowerCase());
+    const named = (await md.file.text()).match(/^name:\s*["']?([^"'\r\n]+)/m)?.[1];
+    const name = slug(root.split('/').filter(Boolean).pop() || named || 'skill');
+    for (const f of files.filter(f => f.rel.startsWith(root) && f.file.size < 20e6))
+      await upload('skills', `${name}/${f === md ? 'SKILL.md' : f.rel.slice(root.length)}`, f.file);
+  }
+  refresh();
+  say(`Added ${roots.length} skill${roots.length > 1 ? 's' : ''}. Gizmo can use ${roots.length > 1 ? 'them' : 'it'} after it restarts.`);
+});
+const addModels = files => work('that model', async () => {
+  // shortcut: "mmproj" vision add-on files are skipped, so imported models can't see pictures
+  const ggufs = files.filter(f => /\.gguf$/i.test(f.rel) && !/mmproj/i.test(f.rel));
+  const jobs = ggufs.length ? ggufs.map(g => [slug(g.rel.split('/').pop()), [[g.file, 'model.gguf']], 'FROM ./model.gguf'])
+    : files.some(f => /\.safetensors$/i.test(f.rel)) && files.every(f => f.rel.includes('/'))
+      ? [[slug(files[0].rel.split('/')[0]), files.map(f => [f.file, f.rel.slice(f.rel.indexOf('/') + 1)]), 'FROM .']] : [];
+  if (!jobs.length) { say('No model found. Drop a .gguf file, or a folder holding .gguf or .safetensors files.'); return; }
+  for (const [name, parts, from] of jobs) {
+    say(`Copying ${name}… big models take a few minutes.`);
+    for (const [file, rel] of parts) await upload('models', `${name}/${rel}`, file);
+    say(`Adding ${name} to Ollama…`);
+    await api('import-model', {name, from});
+    await refresh();
+    $('model').value = name;
+    await saveSettings();
+    say(`Added ${name}. It's now the brain.`);
+  }
+});
+function dropZone(zone, input, handle) {
+  zone.addEventListener('dragover', () => zone.classList.add('over'));
+  zone.addEventListener('dragleave', e => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); });
+  zone.addEventListener('drop', async e => {
+    zone.classList.remove('over');
+    const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
+    handle((await Promise.all(entries.map(x => gather(x)))).flat());
+  });
+  if (input) $(input).onchange = () => { handle([...$(input).files].map(file => ({file, rel: file.name}))); $(input).value = ''; };
+}
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+dropZone($('modeldrop'), 'pickfile', addModels);
+dropZone($('kdrop'), 'kfile', files => addKnowledge(files, false));
+dropZone($('skilldrop'), 'skillfile', addSkills);
+dropZone($('talk'), 'clipfile', files => addKnowledge(files, true));
+$('clip').onclick = () => $('clipfile').click();
+
+// ---------- start ----------
+$('msg').disabled = $('send').disabled = $('go').disabled = false;
+$('msg').placeholder = 'Type to Gizmo';
+listen();
+refresh().catch(e => { say("Couldn't reach Gizmo. Close this window and open Gizmo again."); log(e.message + '\n'); });
+}
