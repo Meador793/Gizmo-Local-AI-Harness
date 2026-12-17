@@ -24,15 +24,28 @@ pkill -f "$G/server.py" || true
 pkill -f "$G/robot.py" || true
 rm -f .server.json
 
-step 'Checking for Ollama'
+step 'Checking for Ollama (the AI engine)'
 OLLAMA="$(command -v ollama || true)"
-if [ -z "$OLLAMA" ] && [ -x /Applications/Ollama.app/Contents/Resources/ollama ]; then
-  OLLAMA=/Applications/Ollama.app/Contents/Resources/ollama
-fi
+for app in /Applications/Ollama.app "$HOME/Applications/Ollama.app"; do
+  if [ -z "$OLLAMA" ] && [ -x "$app/Contents/Resources/ollama" ]; then OLLAMA="$app/Contents/Resources/ollama"; fi
+done
 if [ -z "$OLLAMA" ]; then
-  open https://ollama.com/download
-  trap - ERR
-  fail 'Gizmo needs Ollama. Its download page is open: install it, open it once, then double-click Install Gizmo (Mac) again.'
+  step 'Installing Ollama'
+  # /Applications if this account may write there (admin accounts can), otherwise this user's own Applications folder
+  if [ -w /Applications ]; then DEST=/Applications; else DEST="$HOME/Applications"; mkdir -p "$DEST"; fi
+  rm -rf ollama-dl && mkdir ollama-dl
+  curl -fsSL https://ollama.com/download/Ollama-darwin.zip -o ollama-dl/Ollama.zip
+  unzip -q ollama-dl/Ollama.zip -d ollama-dl
+  # only an app that Apple has checked and that is signed intact
+  if ! codesign --verify --deep --strict ollama-dl/Ollama.app 2>/dev/null || ! spctl --assess --type execute ollama-dl/Ollama.app 2>/dev/null; then
+    rm -rf ollama-dl; trap - ERR
+    fail "Ollama's download did not pass the Mac's security check, so it was not installed. Install Ollama from https://ollama.com/download, then double-click Install Gizmo (Mac) again."
+  fi
+  mv ollama-dl/Ollama.app "$DEST/"
+  rm -rf ollama-dl
+  OLLAMA="$DEST/Ollama.app/Contents/Resources/ollama"
+  open -g -a "$DEST/Ollama.app"
+  sleep 5
 fi
 
 step 'Getting a private copy of Python (it does not touch any other Python)'
@@ -67,7 +80,7 @@ venv/bin/python -c "from openwakeword.utils import download_models as d; d(['hey
 
 step 'Checking for an AI model'
 if ! "$OLLAMA" list >/dev/null 2>&1; then
-  open -a Ollama 2>/dev/null || ("$OLLAMA" serve >/dev/null 2>&1 &)
+  open -g -a Ollama 2>/dev/null || ("$OLLAMA" serve >/dev/null 2>&1 &)
   sleep 5
 fi
 if [ -z "$("$OLLAMA" list 2>/dev/null | tail -n +2)" ]; then "$OLLAMA" pull qwen3.5:4b; fi

@@ -139,11 +139,23 @@ def models():
         return None
 
 
+def ollama_command():
+    """Ollama's command-line tool. Apps opened from the desktop may not see it on the PATH, so look where its installers put it."""
+    for path in (shutil.which("ollama"),
+                 os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"),
+                 "/Applications/Ollama.app/Contents/Resources/ollama",
+                 os.path.expanduser("~/Applications/Ollama.app/Contents/Resources/ollama"),
+                 "/opt/homebrew/bin/ollama", "/usr/local/bin/ollama"):
+        if path and os.path.isfile(path):
+            return path
+    return "ollama"
+
+
 def ensure_ollama():
     if models() is not None:
         return
     try:  # installed but not running: start it
-        subprocess.Popen(["ollama", "serve"], creationflags=HIDDEN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen([ollama_command(), "serve"], creationflags=HIDDEN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         return
     for _ in range(20):
@@ -379,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
         if not name or source not in ("FROM ./model.gguf", "FROM .") or not folder.is_dir():
             return self.send(400, {"error": "bad model"})
         (folder / "Modelfile").write_text(source + "\n", encoding="utf-8")
-        result = subprocess.run(["ollama", "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,
+        result = subprocess.run([ollama_command(), "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,
                                 text=True, errors="replace", creationflags=HIDDEN)
         for line in (result.stdout + result.stderr).splitlines()[-20:]:
             broadcast(line)

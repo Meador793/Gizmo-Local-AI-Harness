@@ -1,18 +1,18 @@
 GIZMO - your AI assistant for Windows and Mac
 
 INSTALL ON WINDOWS (once)
-1. Make sure Ollama is installed (https://ollama.com/download).
-2. Unzip, then double-click "Install Gizmo (Windows)".
+1. Unzip, then double-click "Install Gizmo (Windows)".
    If Windows says "Windows protected your PC", click "More info", then "Run anyway".
-   The first time it downloads about 2 GB. A Gizmo icon appears on your desktop.
+2. It installs everything Gizmo needs, including Ollama if you don't have it.
+   The first time it downloads about 3 GB. A Gizmo icon appears on your desktop.
 
 INSTALL ON A MAC (once)
-1. Install Ollama (https://ollama.com/download) and open it once.
-2. Unzip, then double-click "Install Gizmo (Mac)".
+1. Unzip, then double-click "Install Gizmo (Mac)".
    If the Mac says it can't check the file, open System Settings > Privacy &
    Security, scroll down and click "Open Anyway" (on older Macs: right-click
    the file, choose Open, then Open).
-   The first time it downloads about 2 GB. A Gizmo app appears on your desktop.
+2. It installs everything Gizmo needs, including Ollama if you don't have it.
+   The first time it downloads about 3 GB. A Gizmo app appears on your desktop.
    If you turn on the microphone, allow Gizmo when the Mac asks.
 
 USE

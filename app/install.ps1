@@ -18,10 +18,23 @@ Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.ex
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Remove-Item (Join-Path $G '.server.json') -ErrorAction SilentlyContinue
 
-Step 'Checking for Ollama'
-if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
-  Start-Process 'https://ollama.com/download'
-  throw 'Gizmo needs Ollama. Its download page is open: install it, then double-click Install Gizmo (Windows) again.'
+Step 'Checking for Ollama (the AI engine)'
+$ollama = (Get-Command ollama -ErrorAction SilentlyContinue).Source
+$installed = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'  # where Ollama's own installer puts it
+if (-not $ollama -and (Test-Path $installed)) { $ollama = $installed }
+if (-not $ollama) {
+  Step 'Installing Ollama (about 1 GB, no admin needed)'
+  $setup = Join-Path $env:TEMP 'OllamaSetup.exe'
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://ollama.com/download/OllamaSetup.exe' -OutFile $setup
+  $sig = Get-AuthenticodeSignature $setup
+  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Ollama|CN=Ollama') {
+    Remove-Item $setup
+    throw "Ollama's installer was not signed by Ollama, so it was not run. Install Ollama from https://ollama.com/download, then double-click Install Gizmo (Windows) again."
+  }
+  Start-Process $setup -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+  Remove-Item $setup -ErrorAction SilentlyContinue
+  if (-not (Test-Path $installed)) { throw 'Ollama did not install. Install it from https://ollama.com/download, then double-click Install Gizmo (Windows) again.' }
+  $ollama = $installed
 }
 
 Step 'Getting a private copy of Python (it does not touch any other Python)'
@@ -51,12 +64,12 @@ Run 'venv\Scripts\python.exe' @('-c', "from openwakeword.utils import download_m
 
 Step 'Checking for an AI model'
 $ErrorActionPreference = 'Continue'  # Ollama's own warnings must not stop the install
-& ollama list *> $null
+& $ollama list *> $null
 $down = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
-if ($down) { Start-Process ollama -ArgumentList 'serve' -WindowStyle Hidden; Start-Sleep 5 }
-$models = (& ollama list) | Select-Object -Skip 1 | Where-Object { $_.Trim() }
-if (-not $models) { Run 'ollama' @('pull', 'qwen3.5:4b') }
+if ($down) { Start-Process $ollama -ArgumentList 'serve' -WindowStyle Hidden; Start-Sleep 5 }
+$models = (& $ollama list) | Select-Object -Skip 1 | Where-Object { $_.Trim() }
+if (-not $models) { Run $ollama @('pull', 'qwen3.5:4b') }
 
 Step 'Putting a Gizmo icon on your desktop'
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Gizmo.lnk'))

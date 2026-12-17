@@ -24,21 +24,19 @@ Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M�
 
 ## Install
 
-The first install downloads about 2 GB (speech software, a voice, and an AI model). Nothing needs admin rights, and Gizmo keeps its own private copy of Python in the `Gizmo` folder in your home folder.
+The installer gets everything Gizmo needs, including [Ollama](https://ollama.com) if you don't have it yet. The first install downloads about 3 GB (Ollama, speech software, a voice and an AI model). Nothing needs admin rights, and Gizmo keeps its own private copy of Python in the `Gizmo` folder in your home folder.
 
 ### Windows
 
-1. Install [Ollama](https://ollama.com/download).
-2. Unzip `Gizmo-Windows.zip` and double-click **Install Gizmo (Windows)**.
-3. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
-4. When it finishes, a **Gizmo** icon is on your desktop and Gizmo opens.
+1. Unzip `Gizmo-Windows.zip` and double-click **Install Gizmo (Windows)**.
+2. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
+3. When it finishes, a **Gizmo** icon is on your desktop and Gizmo opens.
 
 ### Mac
 
-1. Install [Ollama](https://ollama.com/download) and open it once.
-2. Unzip the download for your Mac and double-click **Install Gizmo (Mac)**.
-3. If the Mac says it can't check the file: **System Settings → Privacy & Security**, scroll down, click **Open Anyway**. (On older macOS: right-click the file → **Open** → **Open**.)
-4. When it finishes, a **Gizmo** app is on your desktop and Gizmo opens. If you turn on the microphone, allow Gizmo when the Mac asks.
+1. Unzip the download for your Mac and double-click **Install Gizmo (Mac)**.
+2. If the Mac says it can't check the file: **System Settings → Privacy & Security**, scroll down, click **Open Anyway**. (On older macOS: right-click the file → **Open** → **Open**.)
+3. When it finishes, a **Gizmo** app is on your desktop and Gizmo opens. If you turn on the microphone, allow Gizmo when the Mac asks.
 
 To update, download the new version and run its installer. Your settings, conversations and files are kept.
 
@@ -92,7 +90,7 @@ Ollama ── runs the AI model on your computer
 
 ## Run from source
 
-Needs Python 3.13 and Ollama.
+Needs Python 3.13 and [Ollama](https://ollama.com/download).
 
 ```bash
 cd app
