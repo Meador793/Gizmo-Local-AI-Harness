@@ -21,8 +21,7 @@ Double-click Gizmo. It's ready as soon as the window opens: type, or say
 turn on "Speak replies out loud" in Settings to hear them.
 Ask about the weather, stocks, anything on the web ("search the web for...",
 "what does this page say: https://..."), or the files you add in Settings.
-Closing the window keeps Gizmo ready in the background. Settings > Quit Gizmo
-stops it completely.
+Closing the window quits Gizmo and frees the AI model's memory in Ollama.
 
 CONVERSATIONS
 Each time you open Gizmo (or it restarts), it saves the last conversation and

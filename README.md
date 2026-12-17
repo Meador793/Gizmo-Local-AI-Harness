@@ -52,7 +52,7 @@ Double-click Gizmo. It's ready as soon as the window opens. Try:
 - "What does this page say: https://example.com"
 - "Save this conversation" / "Delete memory"
 
-Closing the window keeps Gizmo loaded in the background, so it opens instantly next time. **Settings → Quit Gizmo** stops it.
+Closing the window (or **Settings → Quit Gizmo**) quits Gizmo and unloads the AI model from Ollama, like `ollama stop`, so it doesn't keep using memory.
 
 If replies are slow, open **Settings → Details and errors**. Each reply prints a `Timing` line showing where the time went. On a computer without a strong graphics card, a smaller model such as `qwen3.5:2b` is quicker.
 

@@ -20,6 +20,7 @@ VOICE = HERE / "en_US-lessac-medium.onnx"
 MODEL = skills.SETTINGS.get("model") or "qwen3.5:4b-q4_K_M"
 NAME = skills.SETTINGS.get("name") or "Gizmo"
 RATE, FRAME = 16000, 1280  # 80 ms frames
+KEEP = "30m"  # Gizmo unloads the model when it quits; this frees it even if Gizmo crashes
 CONTEXT = 250000  # most tokens Gizmo reads at once, or the model's own limit if smaller
 RECENT = 10  # fewer is faster; past messages the model sees each turn
 SYSTEM = (f"You are {NAME}, a friendly assistant. Give "
@@ -191,7 +192,7 @@ def main():
         prompt, extra = request()
         extra["options"] = {**extra.get("options", {}), "num_predict": 1}
         try:
-            brain.chat(model=MODEL, messages=[{"role": "system", "content": prompt}], keep_alive=-1, **extra)
+            brain.chat(model=MODEL, messages=[{"role": "system", "content": prompt}], keep_alive=KEEP, **extra)
         except Exception as error:
             print("Warm-up:", error)
 
@@ -286,7 +287,7 @@ def main():
 
                 started, chunk = time.monotonic(), None
                 try:
-                    for chunk in brain.chat(model=MODEL, messages=messages, stream=True, keep_alive=-1, **extra):
+                    for chunk in brain.chat(model=MODEL, messages=messages, stream=True, keep_alive=KEEP, **extra):
                         calls.extend(chunk.message.tool_calls or [])
                         full += chunk.message.content or ""
                         # Some models write their thinking into the answer: keep it out, and hold back a tag still arriving.

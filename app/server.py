@@ -278,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             while True:
                 try:
-                    self.wfile.write(f"data: {q.get(timeout=15)}\n\n".encode())
+                    self.wfile.write(f"data: {q.get(timeout=5)}\n\n".encode())  # a closed window shows up on the next write
                 except Empty:
                     self.wfile.write(b": still here\n\n")
                 self.wfile.flush()
@@ -287,6 +287,9 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with lock:
                 listeners.remove(q)
+                last = not listeners
+            if last:
+                threading.Thread(target=quit_if_closed, daemon=True).start()
 
     def do_POST(self):
         if not self.allowed():
@@ -299,9 +302,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/say":
             return self.send(200 if tell({"typed": str(msg.get("text", ""))[:4000]}) else 409, {})
         if path == "/api/settings":
+            old = load_settings().get("model")
             save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think",
                                                                    "speak", "listen", "city", "name")})
-            threading.Thread(target=restart, daemon=True).start()
+            def apply():
+                restart()
+                if old != load_settings().get("model"):
+                    unload(old)  # don't keep two models in memory
+            threading.Thread(target=apply, daemon=True).start()
             return self.send(200, {})
         if path == "/api/restart":
             threading.Thread(target=restart, daemon=True).start()
@@ -382,8 +390,33 @@ class Handler(BaseHTTPRequestHandler):
 server = None
 
 
+def unload(model):
+    """Free the model's memory in Ollama, like `ollama stop MODEL`."""
+    if not model:
+        return
+    try:
+        with urllib.request.urlopen(OLLAMA + "/api/ps", timeout=5) as r:  # only a running model: unloading another loads it
+            if model not in {m.get("name") for m in json.load(r).get("models", [])}:
+                return
+        request = urllib.request.Request(OLLAMA + "/api/generate", json.dumps({"model": model, "keep_alive": 0}).encode(),
+                                         {"Content-Type": "application/json"})
+        urllib.request.urlopen(request, timeout=10).read()
+    except Exception as error:
+        print("Could not unload the model:", error)
+
+
+def quit_if_closed():
+    """Closing the last Gizmo window quits Gizmo, unless a window comes back (a reload) within 10 seconds."""
+    time.sleep(10)
+    with lock:
+        if listeners:
+            return
+    quit_all()
+
+
 def quit_all():
     stop()
+    unload(load_settings().get("model"))
     STATE.unlink(missing_ok=True)
     server.shutdown()
 
