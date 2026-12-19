@@ -34,10 +34,20 @@ header button,header select{app-region:no-drag}
 header h1{font-size:34px;text-shadow:0 1px 8px rgba(0,0,0,.3)}
 #status{margin:0;color:#eaf6f4;font-size:15px;flex:1 1 200px}
 .hbtn{background:transparent;border:1px solid rgba(255,255,255,.6);color:#fff}
-#scene{width:auto;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);font-weight:600}
-#scene option{color:#102a2b}
+#scene{width:auto;background:rgba(15,61,62,.75);color:#fff;border:1px solid rgba(255,255,255,.6);font-weight:600}
+#scene option{background:#0f3d3e;color:#fff}  /* the open list too: white on dark teal, whatever the system theme */
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr) minmax(0,280px);gap:16px;padding:16px 16px 26px;max-width:1800px;width:100%;margin:0 auto}
 main.closed{grid-template-columns:minmax(0,1fr) minmax(0,280px)}
+main.nohist{grid-template-columns:minmax(0,360px) minmax(0,1fr)}
+main.closed.nohist{grid-template-columns:minmax(0,1fr)}
+main.nohist #history{display:none}
+.tool{align-self:flex-start;max-width:80%;border:1px solid rgba(255,255,255,.55);border-radius:12px;padding:8px 12px;font-size:15px}
+.tool b{font-weight:600}
+.tool pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:12em;overflow:auto}
+.tool .row{margin-top:8px}
+.tool .row button{min-height:44px}
+.tool .row button.quiet{color:#fff;border-color:rgba(255,255,255,.7)}
+#mcp{width:100%;min-height:9em;font:13px ui-monospace,Consolas,monospace;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);padding:8px;box-sizing:border-box}
 #history{overflow:auto;align-self:start;max-height:100%}
 #history h3{font-size:15px;margin:14px 0 0;color:var(--soft)}
 #history .list li .open{flex:1;min-width:0;text-align:left;background:none;border:0;color:inherit;padding:4px 0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
@@ -101,6 +111,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
   <button class="hbtn" id="sideBtn" aria-expanded="true" aria-controls="side">Settings</button>
   <select id="scene" aria-label="Background">
   </select>
+  <button class="hbtn" id="histBtn" aria-expanded="true" aria-controls="history">Conversations</button>
   <button class="hbtn" id="go" disabled>Restart</button>
 </header>
 <main id="main">
@@ -121,6 +132,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
       <label class="tick"><input type="checkbox" id="listen"> Listen for "Hey Gizmo" with the microphone</label>
       <label class="tick"><input type="checkbox" id="speak"> Speak replies out loud</label>
       <label class="tick"><input type="checkbox" id="think"> Think before answering (smarter, but much slower)</label>
+      <p class="hint" id="toolhint">🔨 means the model was trained to use tools. Others can chat, but Gizmo won't give them tools.</p>
       <label for="city">Your city, for weather</label><input id="city" placeholder="For example: Chicago, Illinois">
       <div class="row"><button class="quiet" id="refresh">Find devices again</button></div>
       <p class="hint">Gizmo restarts by itself with new settings. It can check the weather and stocks, search the web and read web pages.</p>
@@ -136,6 +148,16 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
         <input type="file" id="kfile" multiple accept=".txt,.md,.csv,.json,.pdf,.png,.jpg,.jpeg,.webp" aria-label="Or choose files to add"></div>
       <ul class="list" id="klist"></ul>
       <p class="hint">Attach puts a whole file into the conversation; the rest Gizmo searches when it helps. Pictures are read when Gizmo restarts, by a brain that can see, such as qwen3.5.</p>
+    </div>
+    <div class="card" id="tcard" hidden>
+      <h2>Tools and MCP servers</h2>
+      <label for="workspace">Workspace folder, where Gizmo builds things</label><input id="workspace" placeholder="Gizmo's own workspace folder">
+      <label for="mcp">MCP servers (mcp.json, the same format as Claude Desktop and LM Studio)</label>
+      <textarea id="mcp" spellcheck="false" placeholder='{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Documents"]}}}'></textarea>
+      <div class="row"><button id="mcpsave">Save and connect</button></div>
+      <ul class="list" id="mcplist" aria-label="MCP servers"></ul>
+      <p class="hint">Gizmo asks before it writes a file, runs a command or uses an MCP tool. Answer under the message in the conversation.</p>
+      <div class="row"><button class="quiet" id="forget" hidden>Ask before every tool again</button></div>
     </div>
     <div class="card"><details><summary>Details and errors</summary><pre id="log"></pre></details></div>
   </aside>
@@ -192,11 +214,14 @@ pick.onchange = () => {
 };
 show();
 }).catch(() => { pick.hidden = true; });
-const main = document.getElementById('main'), btn = document.getElementById('sideBtn');
-const side = open => { main.classList.toggle('closed', !open); btn.setAttribute('aria-expanded', open); };
-let open = true; try { open = localStorage.getItem('gizmo-side') !== 'closed'; } catch {}
-side(open);
-btn.onclick = () => { open = !open; side(open); try { localStorage.setItem('gizmo-side', open ? 'open' : 'closed'); } catch {} };
+const main = document.getElementById('main');
+for (const [id, cls, key] of [['sideBtn', 'closed', 'gizmo-side'], ['histBtn', 'nohist', 'gizmo-hist']]) {  // panels that fold away
+  const b = document.getElementById(id);
+  const set = open => { main.classList.toggle(cls, !open); b.setAttribute('aria-expanded', open); };
+  let open = true; try { open = localStorage.getItem(key) !== 'closed'; } catch {}
+  set(open);
+  b.onclick = () => { open = !open; set(open); try { localStorage.setItem(key, open ? 'open' : 'closed'); } catch {} };
+}
 }
 </script>
 <script src="/gizmo.js"></script>

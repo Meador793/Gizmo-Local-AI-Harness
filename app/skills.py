@@ -157,6 +157,7 @@ def get_stock_news() -> str:
 
 APP = False  # True when the Gizmo app runs us: it sends typed messages and shows streamed replies
 _typed = queue.Queue()  # messages typed in the app
+_answers = queue.Queue()  # the user's answers to "may Gizmo use this tool?"
 _listening = False
 
 
@@ -171,6 +172,8 @@ def _read_app():
             _typed.put(str(msg["typed"]))
         elif isinstance(msg, dict) and "attached" in msg:
             ATTACHED[:] = [str(n) for n in msg["attached"]]
+        elif isinstance(msg, dict) and isinstance(msg.get("answer"), dict):
+            _answers.put(msg["answer"])
 
 
 def listen_to_app():
@@ -410,33 +413,142 @@ def after_turn():
 # Which tools each kind of message may need. Offering every tool on every message makes a small model call them
 # at random and costs reading time before the first word.
 # shortcut: keyword matching; a model good at choosing tools could be offered them all instead
+WORKSPACE = Path(SETTINGS.get("workspace") or HERE / "workspace").expanduser()  # where Gizmo builds things
+
+
+def _inside(path):
+    """A path inside the workspace folder; anything else is refused."""
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    root, target = WORKSPACE.resolve(), (WORKSPACE / path).resolve()
+    if target != root and root not in target.parents:
+        raise ValueError(f"{path} is outside the workspace folder")
+    return target
+
+
+def list_files(folder: str = ".") -> str:
+    """List the files in the workspace folder, where you build things.
+
+    Args:
+        folder: A folder inside the workspace, such as "." or "site".
+    """
+    base = _inside(folder)
+    found = sorted(f.relative_to(WORKSPACE.resolve()).as_posix() + ("/" if f.is_dir() else "")
+                   for f in base.rglob("*") if not any(x.startswith(".") for x in f.relative_to(base).parts))
+    return "\n".join(found[:500]) or "The folder is empty."
+
+
+def read_file(path: str) -> str:
+    """Read a text file in the workspace folder.
+
+    Args:
+        path: The file's path inside the workspace, such as "site/index.html".
+    """
+    return _inside(path).read_text(encoding="utf-8", errors="replace")[:60000]
+
+
+def write_file(path: str, content: str) -> str:
+    """Create or replace a text file in the workspace folder. The user approves it first.
+
+    Args:
+        path: The file's path inside the workspace, such as "site/index.html".
+        content: The whole new text of the file.
+    """
+    target = _inside(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    return f"Saved {path} ({len(content)} characters)."
+
+
+def run_command(command: str) -> str:
+    """Run a command in the workspace folder, such as "python app.py" or "npm install". The user approves it first.
+
+    Args:
+        command: The command line to run.
+    """
+    import subprocess
+    try:
+        done = subprocess.run(command, shell=True, cwd=_inside("."), capture_output=True, text=True,
+                              errors="replace", timeout=300)
+    except subprocess.TimeoutExpired:
+        return "The command was still running after 5 minutes, so it was stopped."
+    out = (done.stdout + done.stderr).strip()
+    return f"Exit code {done.returncode}.\n" + (out[-8000:] or "(no output)")
+
+
+ASK = {"write_file", "run_command"}  # tools that change this computer; MCP tools always ask too
+_ids = iter(range(1, 10**9))
+
+
+def _event(**fields):
+    if APP:
+        print("@@tool " + json.dumps(fields), flush=True)
+
+
+def allowed(tid, name):
+    """Ask the user in the app whether this tool may run. Without the app, nothing risky runs."""
+    if name in SETTINGS.get("always_allow", []):
+        return True
+    if not APP:
+        return False
+    _event(id=tid, state="ask")
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        try:
+            answer = _answers.get(timeout=1)
+        except queue.Empty:
+            continue
+        if answer.get("id") == tid:
+            if answer.get("choice") == "always":
+                SETTINGS.setdefault("always_allow", []).append(name)
+            return answer.get("choice") in ("once", "always")
+    return False
+
+
 TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbrella|jacket|degrees", ["get_weather"]),
           (r"\b(search|look up|google|internet|online|web|website|latest|current|happening|who (is|won)|news)\b", ["web_search"]),
           (r"https?://|www\.|\b\w+\.(com|org|net|gov|edu|io)\b|\b(page|article|link)\b", ["web_search", "read_webpage"]),
           (r"stock|market|\bdow\b|nasdaq|s&p|shares|ticker|russell|invest", ["get_stocks", "get_stock_news"]),
           (r"\bnews\b", ["get_stock_news"]),
           (r"\b(files?|notes?|documents?|pdfs?|pictures?|photos?|receipts?|look up|find)\b", ["search_knowledge"]),
+          (r"\b(build|code|coding|program|script|apps?|website|html|css|python|javascript|project|folders?|workspace|"
+           r"write|create|make|run|command|terminal|install|compile|debug|fix|edit|files?)\b",
+           ["list_files", "read_file", "write_file", "run_command"]),
           (r"\b(drive|forward|backward|turn|move)\b", ["drive"])]
 
 
 def tools_for(text):
-    """Only the tools a message is about."""
+    """Only the tools a message is about: a small model given every tool calls them at random."""
+    import mcp_host
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if any(_words(text) & _words(f"{name} {desc}") for name, desc in skill_list()):
         names.add("use_skill")
-    return [f for f in TOOLS if f.__name__ in names]
+    words = _words(text)
+    mcp = [tool for gizmo, (server, name, tool) in mcp_host.TOOLS.items()
+           if re.search(r"\b(mcp|tools?)\b", text, re.I) or words & _words(f"{server} {name.replace('_', ' ')}")]
+    return [f for f in TOOLS if f.__name__ in names] + mcp
 
 
-TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill]
+TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill,
+          list_files, read_file, write_file, run_command]
          + ([drive] if SETTINGS.get("car") else []))
 
 
 def run(name, args):
+    """Run a tool the model asked for, asking the user first when it changes things. Shown in the app as it goes."""
+    import mcp_host
+    tid = next(_ids)
+    _event(id=tid, name=name, args=args, state="run")
+    if (name in ASK or name in mcp_host.TOOLS) and not allowed(tid, name):
+        _event(id=tid, state="denied")
+        return "The user did not allow this. Do not try it again; say what you would have done instead."
     try:
-        return next(f for f in TOOLS if f.__name__ == name)(**args)
-    except Exception as error:  # the model hears the failure instead of the robot crashing
+        result = mcp_host.call(name, args) if name in mcp_host.TOOLS else next(f for f in TOOLS if f.__name__ == name)(**args)
+    except Exception as error:  # the model hears the failure instead of Gizmo crashing
         print(name, "failed:", error)
-        return f"{name} failed. Tell the user it did not work."
+        _event(id=tid, state="failed", text=str(error)[:300])
+        return f"{name} failed: {error}"
+    _event(id=tid, state="done", text=str(result)[:300])
+    return result
 
 
 if __name__ == "__main__":  # motor test: put the wheels off the ground first

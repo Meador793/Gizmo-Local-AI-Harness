@@ -7,7 +7,8 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Your own files:** add notes, PDFs and pictures as knowledge, attach them to a conversation, or add skills (folders with a `SKILL.md`).
 - **Skills:** drop a skill folder (one with a `SKILL.md`) into Settings → Skills; Gizmo reads its `SKILL.md` and any reference files it points to. Comes with [icm-architect](https://github.com/RinDig/icm-architect): ask Gizmo to "ICM this" or "build me a workspace for…".
 - **Conversations:** each launch starts a fresh one and saves the last. Saved conversations sit on the right, where you can pin or delete them.
-- **Any Ollama model:** pick one from the menu, or drop in a `.gguf` file.
+- **Tools and building:** Gizmo can read and write files and run commands in a workspace folder, and use tools from any [MCP server](https://modelcontextprotocol.io), like LM Studio and Claude Desktop. It asks before every change, right in the conversation: **Allow once**, **Always allow** or **Don't allow**.
+- **Any Ollama model:** pick one from the menu, or drop in a `.gguf` file. 🔨 marks models trained to use tools.
 - **Your own backgrounds:** put photos in `app/web/bg`.
 
 ## Download
@@ -54,6 +55,36 @@ Closing the window (or **Settings → Quit Gizmo**) quits Gizmo and unloads the 
 
 If replies are slow, open **Settings → Details and errors**. Each reply prints a `Timing` line showing where the time went. On a computer without a strong graphics card, a smaller model such as `qwen3.5:2b` is quicker.
 
+## Tools, MCP servers and building
+
+**Workspace:** Gizmo builds things in a workspace folder (Settings → Tools and MCP servers; it's `Gizmo/app/workspace` unless you choose another). There it can list and read files freely, but it asks before it writes a file or runs a command. Ask something like "build me a one-page website about my dog" or "write a Python script that renames my photos by date".
+
+**MCP servers:** paste your servers into **Settings → Tools and MCP servers** in the same `mcp.json` format as Claude Desktop and LM Studio, then click **Save and connect**. Each server's status shows underneath. For example:
+
+```json
+{"mcpServers": {
+  "files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Documents"]},
+  "time": {"command": "uvx", "args": ["mcp-server-time"]},
+  "remote": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer YOUR_KEY"}}
+}}
+```
+
+`uvx` comes with Gizmo. Servers started with `npx` need [Node.js](https://nodejs.org). Gizmo offers a server's tools when your message mentions the server or a tool by name, or says "tool" or "MCP", because small models given every tool at once tend to call them at random.
+
+**Approvals:** every file write, command and MCP tool shows as a card under the message, with what it wants to do. **Always allow** stops asking for that tool. **Settings → Ask before every tool again** undoes all of those.
+
+**Which models:** use a model with 🔨 in the menu, meaning Ollama says it was trained to use tools, such as `qwen3.5`, `gpt-oss:20b` or `devstral`. Other models can still chat, but Gizmo won't give them tools.
+
+**Claude Code and other coding agents:** you don't need Gizmo for this. Ollama 0.14 and newer speaks the same API as Claude, so [Claude Code](https://docs.ollama.com/api/anthropic-compatibility) can use your local models directly:
+
+```bash
+export ANTHROPIC_AUTH_TOKEN=ollama
+export ANTHROPIC_BASE_URL=http://localhost:11434
+claude --model qwen3.5:4b
+```
+
+(On Windows use `set` instead of `export`.) Agents that use the OpenAI format, such as Cline and OpenCode, can use `http://localhost:11434/v1`.
+
 ## Backgrounds
 
 Gizmo shows any `.jpg` in `Gizmo/app/web/bg` (in your home folder after installing) as a background choice. Name the files in lowercase with dashes, such as `mountain-lake.jpg`, which shows up as "Mountain Lake". Wide photos at least 2560 pixels across look sharp on most screens. Restart Gizmo after adding photos.
@@ -69,7 +100,9 @@ server.py ── local web server: settings, files, conversations, model import
         │  starts and restarts
 robot.py ── the assistant: wake word, speech-to-text, chat loop, voice
         │
-skills.py ── tools the model can call: weather, stocks, web search, pages, your files
+skills.py ── tools the model can call: weather, stocks, web search, pages, your files, the workspace
+        │
+mcp_host.py ── your MCP servers from mcp.json
         │
 Ollama ── runs the AI model on your computer
 ```
@@ -95,7 +128,7 @@ Needs Python 3.13 and [Ollama](https://ollama.com/download).
 ```bash
 cd app
 python -m venv venv
-venv/bin/pip install faster-whisper==1.2.1 ollama==0.6.5 openwakeword==0.6.0 piper-tts==1.9.1 sounddevice==0.5.6 pypdf==7.4.0 send2trash==1.8.3
+venv/bin/pip install faster-whisper==1.2.1 ollama==0.6.5 openwakeword==0.6.0 piper-tts==1.9.1 sounddevice==0.5.6 pypdf==7.4.0 send2trash==1.8.3 mcp==2.4.0
 venv/bin/python -m piper_tts.download_voices en_US-lessac-medium
 venv/bin/python robot.py --selftest
 venv/bin/python server.py

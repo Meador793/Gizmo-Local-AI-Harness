@@ -27,6 +27,49 @@ function bubble(who, text) {
   $('chat').scrollTop = $('chat').scrollHeight;
   return d;
 }
+const cards = {};
+function toolCard(ev) {  // a tool Gizmo is using, under the message that asked for it
+  let c = cards[ev.id];
+  if (!c) {
+    if (live?.dataset.pending !== undefined) live.remove();  // "…" waiting for words that come after the tool
+    live = null;  // the words after a tool go below it
+    EMPTY.hidden = true;
+    c = cards[ev.id] = document.createElement('div');
+    c.className = 'tool'; c.dataset.name = ev.name;
+    const title = document.createElement('b'), args = document.createElement('pre'), status = document.createElement('div');
+    status.className = 'state';
+    title.textContent = '🔨 ' + ev.name.replace('__', ' → ');
+    args.textContent = Object.entries(ev.args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
+    c.append(title, args, status);
+    $('chat').append(c);
+  }
+  const status = c.querySelector('.state');
+  c.querySelector('.row')?.remove();
+  const words = {run: 'Working…', ask: 'Gizmo wants to do this. Allow it?', done: 'Done.', denied: 'Not allowed.', failed: 'It failed.'};
+  status.textContent = words[ev.state] + (ev.text ? '\n' + ev.text : '');
+  status.style.whiteSpace = 'pre-wrap';
+  if (ev.state === 'ask') {
+    const row = document.createElement('div'); row.className = 'row';
+    for (const [label, choice] of [['Allow once', 'once'], ['Always allow', 'always'], ["Don't allow", 'deny']]) {
+      const b = document.createElement('button');
+      if (choice === 'deny') b.className = 'quiet';
+      b.textContent = label;
+      b.onclick = () => api('answer', {id: ev.id, choice, tool: c.dataset.name}).catch(() => say("Gizmo isn't running."));
+      row.append(b);
+    }
+    c.append(row);
+    row.firstChild.focus();
+    say('Gizmo is waiting for your answer.');
+  }
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+function mcpStatus(list) {
+  $('mcplist').replaceChildren(...list.map(s => {
+    const li = document.createElement('li');
+    li.textContent = `${s.ok ? '✓' : '✗'} ${s.name}: ${s.text}`;
+    return li;
+  }));
+}
 function note(text) { EMPTY.hidden = true; const d = document.createElement('p'); d.className = 'note'; d.textContent = text; $('chat').append(d); }
 function line(text) {  // one line Gizmo printed
   if (text === '@@replay') { $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; live = null; return; }
@@ -41,6 +84,8 @@ function line(text) {  // one line Gizmo printed
     note('Gizmo stopped. The reason is in Settings, under Details and errors.');
     return;
   }
+  if (text.startsWith('@@tool ')) { toolCard(JSON.parse(text.slice(7))); return; }
+  if (text.startsWith('@@mcp ')) { mcpStatus(JSON.parse(text.slice(6))); return; }
   if (text.startsWith('@@tok ')) {  // a streamed piece of the reply
     live = live || bubble('bot', '');
     if (live.dataset.pending !== undefined) { live.textContent = ''; delete live.dataset.pending; }
@@ -93,22 +138,27 @@ async function refresh(again) {
   let model = s.model;
   if (!names.includes(model)) model = names.find(n => /qwen.*:4b/.test(n)) || names.find(n => n.startsWith('qwen')) || names[0];
   fill('model', names, model);
+  for (const o of $('model').options) if ((st.tools_models || []).includes(o.value)) o.textContent = o.value + '  🔨';
   $('city').value = s.city || '';
+  $('workspace').value = s.workspace || '';
+  if (document.activeElement !== $('mcp')) $('mcp').value = st.mcp || '';
+  $('forget').hidden = !(s.always_allow || []).length;
+  $('forget').title = (s.always_allow || []).join(', ');
   $('speed').value = s.speech_speed || 1;
   $('think').checked = !!s.think;
   $('speak').checked = !!s.speak;
   $('listen').checked = s.listen !== false;
   $('nollama').hidden = st.models !== null;
-  $('pick').hidden = $('history').hidden = $('kcard').hidden = false;
+  $('pick').hidden = $('history').hidden = $('kcard').hidden = $('tcard').hidden = false;
   attached = s.attached || [];
   lists(st);
   if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
 }
-const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'speak', 'listen', 'city'];
+const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'speak', 'listen', 'city', 'workspace'];
 async function saveSettings() {
   await api('settings', {input: $('mic').value || null, output: $('out').value || null, model: $('model').value,
     speech_speed: +$('speed').value, think: $('think').checked, speak: $('speak').checked, listen: $('listen').checked,
-    city: $('city').value.trim()});
+    city: $('city').value.trim(), workspace: $('workspace').value.trim()});
   say('Using your new settings…');
 }
 {
@@ -284,4 +334,10 @@ $('msg').disabled = $('send').disabled = $('go').disabled = false;
 $('msg').placeholder = 'Type to Gizmo';
 listen();
 refresh().catch(e => { say("Couldn't reach Gizmo. Close this window and open Gizmo again."); log(e.message + '\n'); });
+
+$('mcpsave').onclick = async () => {
+  try { await api('mcp', {text: $('mcp').value.trim()}); $('mcplist').replaceChildren(); say('Connecting to your MCP servers…'); }
+  catch (e) { say(e.message); }
+};
+$('forget').onclick = async () => { await api('forget-tools', {}); say('Gizmo will ask before every tool again.'); refresh(); };
 }

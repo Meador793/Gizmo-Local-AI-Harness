@@ -39,7 +39,7 @@ if (-not $ollama) {
 
 Step 'Getting a private copy of Python (it does not touch any other Python)'
 $uv = Join-Path $G 'uv\uv.exe'
-if (-not (Test-Path $uv)) {
+if (-not (Test-Path $uv) -or -not (Test-Path (Join-Path $G 'uv\uvx.exe'))) {  # uvx starts many MCP servers
   # uv fetches Python for Gizmo alone; the checksum is PyPI's for this exact file
   $url = 'https://files.pythonhosted.org/packages/c6/3b/0c1e2fe29bb0d87f6ba80b278c70f1d6b773646b548c56e8c99c5e48ac4c/uv-0.13.15-py3-none-win_amd64.whl'
   Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile uv.zip
@@ -49,6 +49,7 @@ if (-not (Test-Path $uv)) {
   Expand-Archive uv.zip -DestinationPath uvpkg -Force
   New-Item -ItemType Directory -Force uv | Out-Null
   Move-Item -Force uvpkg\uv-0.13.15.data\scripts\uv.exe $uv
+  Move-Item -Force uvpkg\uv-0.13.15.data\scripts\uvx.exe (Join-Path $G 'uv\uvx.exe')
   Remove-Item -Recurse -Force uv.zip, uvpkg
 }
 Run $uv @('venv', '--python', '3.13', '--allow-existing', 'venv')
@@ -56,7 +57,7 @@ Run $uv @('venv', '--python', '3.13', '--allow-existing', 'venv')
 Step 'Installing the speech and helper software (about 1 GB, first time only)'
 Run $uv @('pip', 'install', '--python', 'venv\Scripts\python.exe',
   'faster-whisper==1.2.1', 'ollama==0.6.5', 'openwakeword==0.6.0', 'piper-tts==1.9.1', 'sounddevice==0.5.6',
-  'pypdf==7.4.0', 'send2trash==1.8.3')
+  'pypdf==7.4.0', 'send2trash==1.8.3', 'mcp==2.4.0')
 
 Step 'Downloading the voice and the ears'
 if (-not (Test-Path 'en_US-lessac-medium.onnx')) { Run 'venv\Scripts\python.exe' @('-m', 'piper_tts.download_voices', 'en_US-lessac-medium') }

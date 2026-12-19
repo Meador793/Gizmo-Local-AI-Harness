@@ -210,7 +210,25 @@ def state(refresh=False):
     return {"settings": s, "devices": devices(refresh), "models": models(), "running": bool(proc and proc.poll() is None),
             "saved": [{"name": n, "first": first_line(n)} for n in listing("saved")],
             "pinned": [n for n in s.get("pinned", []) if (FOLDERS["saved"] / n).exists()],
-            "skills": listing("skills"), "knowledge": have}
+            "skills": listing("skills"), "knowledge": have, "tools_models": tool_models(),
+            "mcp": (HERE / "mcp.json").read_text(encoding="utf-8") if (HERE / "mcp.json").exists() else ""}
+
+
+_tool_models = {}
+
+
+def tool_models():
+    """The models trained to use tools (Ollama's "tools" capability, like LM Studio's hammer badge)."""
+    for name in models() or []:
+        if name not in _tool_models:
+            try:
+                request = urllib.request.Request(OLLAMA + "/api/show", json.dumps({"model": name}).encode(),
+                                                 {"Content-Type": "application/json"})
+                with urllib.request.urlopen(request, timeout=10) as r:
+                    _tool_models[name] = "tools" in (json.load(r).get("capabilities") or [])
+            except Exception:
+                continue  # ask again next time
+    return sorted(n for n, ok in _tool_models.items() if ok)
 
 
 def first_line(name):
@@ -316,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             old = load_settings().get("model")
             save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think",
-                                                                   "speak", "listen", "city", "name")})
+                                                                   "speak", "listen", "city", "name", "workspace")})
             def apply():
                 restart()
                 if old != load_settings().get("model"):
@@ -334,6 +352,28 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/save":
             if not save_conversation():
                 return self.send(409, {"error": "There is nothing to save yet."})
+            return self.send(200, {})
+        if path == "/api/answer":  # the user's answer to "may Gizmo use this tool?"
+            choice, tid, tool = msg.get("choice"), msg.get("id"), str(msg.get("tool", ""))[:100]
+            if choice not in ("once", "always", "deny") or not isinstance(tid, int):
+                return self.send(400, {})
+            if choice == "always" and tool:
+                save_settings({"always_allow": sorted(set(load_settings().get("always_allow", [])) | {tool})})
+            return self.send(200 if tell({"answer": {"id": tid, "choice": choice}}) else 409, {})
+        if path == "/api/forget-tools":  # ask before every tool again
+            save_settings({"always_allow": []})
+            threading.Thread(target=restart, daemon=True).start()
+            return self.send(200, {})
+        if path == "/api/mcp":  # mcp.json, as typed in Settings
+            text = str(msg.get("text", ""))
+            try:
+                servers = json.loads(text or "{}").get("mcpServers", {})
+                if not isinstance(servers, dict):
+                    raise ValueError('"mcpServers" must be an object')
+            except (ValueError, AttributeError) as error:
+                return self.send(400, {"error": f"That isn't valid mcp.json: {error}"})
+            (HERE / "mcp.json").write_text(text or "{}", encoding="utf-8")
+            threading.Thread(target=restart, daemon=True).start()
             return self.send(200, {})
         if path == "/api/pin":
             name = safe(msg.get("name", ""))
@@ -440,12 +480,12 @@ def open_window(url):
         for base in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", ""), os.environ.get("LOCALAPPDATA", "")):
             edge = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
             if edge.exists():
-                subprocess.Popen([str(edge), f"--app={url}", "--window-size=1200,820"])
+                subprocess.Popen([str(edge), f"--app={url}", "--start-maximized"])
                 return
     if sys.platform == "darwin":  # Chrome's or Edge's app mode on a Mac, if either is installed
         for name in ("Google Chrome", "Microsoft Edge"):
             if Path(f"/Applications/{name}.app").exists():
-                subprocess.Popen(["open", "-na", name, "--args", f"--app={url}", "--window-size=1200,820"])
+                subprocess.Popen(["open", "-na", name, "--args", f"--app={url}", "--start-maximized"])
                 return
     webbrowser.open(url)
 

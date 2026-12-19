@@ -13,3 +13,5 @@ app/.server.json
 *.onnx.json
 # your own background photos: add them to app/web/bg on your computer
 app/web/bg/*.jpg
+app/workspace/
+app/mcp.json

@@ -172,7 +172,18 @@ def main():
                           **no_think).message.content
 
     skills.prepare_knowledge(describe)
-    system = SYSTEM
+
+    def connect():  # MCP servers can take a while to start, so Gizmo is ready before they are
+        import mcp_host
+        for server in mcp_host.start():
+            print(f"MCP server {server['name']}: {'connected, ' if server['ok'] else 'failed, '}{server['text']}")
+        if skills.APP:
+            print("@@mcp " + json.dumps(mcp_host.STATUS), flush=True)
+
+    threading.Thread(target=connect, daemon=True).start()
+    system = SYSTEM + (f"\nYou can build things in the workspace folder ({skills.WORKSPACE}) with list_files, read_file, "
+                       "write_file and run_command, and use tools from the user's MCP servers. Work step by step, check "
+                       "your work, and keep going until it's done. The user approves each change.")
     if skill_names := skills.skill_list():
         system += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
                    + "\n".join(f"- {name}: {desc}" for name, desc in skill_names))
@@ -270,7 +281,7 @@ def main():
         messages = [{"role": "system", "content": prompt}, *history[-RECENT:],
                     {"role": "user", "content": text}]
         said = []
-        for _ in range(3):  # tool calls, then the spoken answer
+        for _ in range(25):  # tool calls, then the answer: building something can take many steps
             calls, parts = [], []
 
             def write(out):  # runs beside the speaking, so text streams to the app while Gizmo talks

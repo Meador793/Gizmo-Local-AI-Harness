@@ -49,7 +49,7 @@ if [ -z "$OLLAMA" ]; then
 fi
 
 step 'Getting a private copy of Python (it does not touch any other Python)'
-if [ ! -x uv/uv ]; then
+if [ ! -x uv/uv ] || [ ! -x uv/uvx ]; then  # uvx starts many MCP servers
   # uv fetches Python for Gizmo alone; each checksum is PyPI's for that exact file
   if [ "$(uname -m)" = arm64 ]; then
     URL=https://files.pythonhosted.org/packages/11/e6/4aa347863e6dfd61e834e529ea8b0d16e357cc798ced8af406cc13cb1f35/uv-0.13.15-py3-none-macosx_11_0_arm64.whl
@@ -63,8 +63,8 @@ if [ ! -x uv/uv ]; then
     rm -f uv.zip; trap - ERR
     fail 'The download did not match its checksum, so it was not used. Try again later.'
   fi
-  rm -rf uvpkg && unzip -q uv.zip 'uv-0.13.15.data/scripts/uv' -d uvpkg
-  mkdir -p uv && mv uvpkg/uv-0.13.15.data/scripts/uv uv/uv && chmod +x uv/uv
+  rm -rf uvpkg && unzip -q uv.zip 'uv-0.13.15.data/scripts/uv' 'uv-0.13.15.data/scripts/uvx' -d uvpkg
+  mkdir -p uv && mv uvpkg/uv-0.13.15.data/scripts/uv uvpkg/uv-0.13.15.data/scripts/uvx uv/ && chmod +x uv/uv uv/uvx
   rm -rf uv.zip uvpkg
 fi
 uv/uv venv --python 3.13 --allow-existing venv
@@ -72,7 +72,7 @@ uv/uv venv --python 3.13 --allow-existing venv
 step 'Installing the speech and helper software (about 1 GB, first time only)'
 uv/uv pip install --python venv/bin/python \
   faster-whisper==1.2.1 ollama==0.6.5 openwakeword==0.6.0 piper-tts==1.9.1 sounddevice==0.5.6 \
-  pypdf==7.4.0 send2trash==1.8.3
+  pypdf==7.4.0 send2trash==1.8.3 mcp==2.4.0
 
 step 'Downloading the voice and the ears'
 [ -f en_US-lessac-medium.onnx ] || venv/bin/python -m piper_tts.download_voices en_US-lessac-medium
