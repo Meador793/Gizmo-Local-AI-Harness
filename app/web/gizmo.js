@@ -142,6 +142,7 @@ async function refresh(again) {
   $('city').value = s.city || '';
   $('workspace').value = s.workspace || '';
   $('apify').value = s.apify_token || '';
+  $('firecrawl').value = s.firecrawl_key || '';
   if (document.activeElement !== $('mcp')) $('mcp').value = st.mcp || '';
   $('forget').hidden = !(s.always_allow || []).length;
   $('forget').title = (s.always_allow || []).join(', ');
@@ -155,11 +156,12 @@ async function refresh(again) {
   lists(st);
   if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
 }
-const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'speak', 'listen', 'city', 'workspace', 'apify'];
+const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'speak', 'listen', 'city', 'workspace', 'apify', 'firecrawl'];
 async function saveSettings() {
   await api('settings', {input: $('mic').value || null, output: $('out').value || null, model: $('model').value,
     speech_speed: +$('speed').value, think: $('think').checked, speak: $('speak').checked, listen: $('listen').checked,
-    city: $('city').value.trim(), workspace: $('workspace').value.trim(), apify_token: $('apify').value.trim()});
+    city: $('city').value.trim(), workspace: $('workspace').value.trim(), apify_token: $('apify').value.trim(),
+    firecrawl_key: $('firecrawl').value.trim()});
   say('Using your new settings…');
 }
 {

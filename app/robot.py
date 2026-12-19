@@ -184,8 +184,9 @@ def main():
     system = SYSTEM + (f"\nYou can build things in the workspace folder ({skills.WORKSPACE}) with list_files, read_file, "
                        "write_file and run_command, and use tools from the user's MCP servers. Work step by step, check "
                        "your work, and keep going until it's done. The user approves each change. "
-                       "When you use anything from the web, a web page or Apify, cite it in APA style: (Author, Year) "
-                       "in the text and a References list at the end.")
+                       "To read, scrape or research web pages, use Firecrawl's tools; use Apify only for specific platforms such "
+                       "as social media, maps or online stores. When you use anything from the web, Firecrawl or Apify, "
+                       "cite it in APA style: (Author, Year) in the text and a References list at the end.")
     if skill_names := skills.skill_list():
         system += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
                    + "\n".join(f"- {name}: {desc}" for name, desc in skill_names))

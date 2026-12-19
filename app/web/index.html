@@ -154,7 +154,10 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
     <div class="card" id="tcard" hidden>
       <h2>Tools and MCP servers</h2>
       <label for="workspace">Workspace folder, where Gizmo builds things</label><input id="workspace" placeholder="Gizmo's own workspace folder">
-      <label for="apify">Apify API token, for web scraping (apify.com → Settings → API &amp; Integrations)</label>
+      <p class="hint">Gizmo reads and scrapes the web with Firecrawl, free with no account (search, scrape and read; limited per month). A Firecrawl key adds crawling, site maps and more.</p>
+      <label for="firecrawl">Firecrawl API key (optional, firecrawl.dev → API keys)</label>
+      <input id="firecrawl" type="password" autocomplete="off" spellcheck="false" placeholder="fc-…">
+      <label for="apify">Apify API token, for social media, maps and online stores (apify.com → Settings → API &amp; Integrations)</label>
       <input id="apify" type="password" autocomplete="off" spellcheck="false" placeholder="apify_api_…">
       <label for="mcp">MCP servers (mcp.json, the same format as Claude Desktop and LM Studio)</label>
       <textarea id="mcp" spellcheck="false" placeholder='{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Documents"]}}}'></textarea>

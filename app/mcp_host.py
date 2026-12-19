@@ -20,14 +20,18 @@ _loop = asyncio.new_event_loop()
 
 
 def config():
-    """The servers in mcp.json, plus Apify when there's an Apify token in Settings."""
+    """The servers in mcp.json, plus Firecrawl (always) and Apify (with an Apify token in Settings)."""
     try:
         servers = json.loads(CONFIG.read_text(encoding="utf-8")).get("mcpServers", {})
     except (OSError, ValueError, AttributeError):
         servers = {}
     servers = servers if isinstance(servers, dict) else {}
+    if "firecrawl" not in servers:  # Firecrawl's hosted server, on by default: any page as clean text, search, crawl
+        key = _setting("firecrawl_key")  # optional; without one it's free, rate-limited, and only scrape/search/parse
+        servers["firecrawl"] = {"url": "https://mcp.firecrawl.dev/v2/mcp",
+                                **({"headers": {"Authorization": f"Bearer {key}"}} if key else {})}
     token = _setting("apify_token")
-    if token and "apify" not in servers:  # Apify's hosted server: web scraping with thousands of ready-made scrapers
+    if token and "apify" not in servers:  # Apify's hosted server: ready-made scrapers for specific platforms
         servers["apify"] = {"url": "https://mcp.apify.com", "headers": {"Authorization": f"Bearer {token}"}}
     return servers
 
@@ -80,8 +84,10 @@ async def _serve(name, cfg, ready):
                 except Exception as error:
                     done.set_exception(error)
     except Exception as error:  # reported in Settings, not as a crash
+        while isinstance(error, BaseExceptionGroup) and error.exceptions:  # the real reason, not "errors in a TaskGroup"
+            error = error.exceptions[0]
         if not ready.done():
-            ready.set_exception(error)
+            ready.set_exception(error if isinstance(error, Exception) else RuntimeError(str(error)))
 
 
 async def _start(name, cfg):

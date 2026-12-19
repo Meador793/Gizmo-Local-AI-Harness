@@ -335,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
             old = load_settings().get("model")
             save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think",
                                                                    "speak", "listen", "city", "name", "workspace",
-                                                                   "apify_token")})
+                                                                   "apify_token", "firecrawl_key")})
             def apply():
                 restart()
                 if old != load_settings().get("model"):

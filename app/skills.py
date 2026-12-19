@@ -567,9 +567,20 @@ def tools_for(text):
     if any(_words(text) & _words(f"{name} {desc}") for name, desc in skill_list()):
         names.add("use_skill")
     words = _words(text)
-    mcp = [tool for gizmo, (server, name, tool) in mcp_host.TOOLS.items()
-           if re.search(r"\b(mcp|tools?)\b", text, re.I) or words & _words(f"{server} {name.replace('_', ' ')}")
-           or (server == "apify" and re.search(r"\b(scrap\w*|crawl\w*|extract)\b", text, re.I))]
+    # Firecrawl for reading and scraping the web in general; Apify only for platforms that need its ready-made scrapers
+    web_task = re.search(r"\b(scrap\w*|crawl\w*|extract\w*|research\w*|read|summari[sz]e|docs?|documentation|pdf)\b"
+                         r"|https?://|www\.", text, re.I)
+    platform = re.search(r"\b(linkedin|instagram|youtube|tiktok|facebook|twitter|x\.com|reddit|google maps|maps|amazon|"
+                         r"ebay|walmart|etsy|shopify|yelp|tripadvisor|zillow|airbnb|booking|reviews?|social media|apify)\b", text, re.I)
+
+    def wanted(server, name):
+        if server == "firecrawl":
+            return bool(re.search(r"\bfirecrawl\b", text, re.I) or (web_task and not platform))
+        if server == "apify":
+            return bool(platform)
+        return bool(re.search(r"\b(mcp|tools?)\b", text, re.I) or words & _words(f"{server} {name.replace('_', ' ')}"))
+
+    mcp = [tool for server, name, tool in mcp_host.TOOLS.values() if wanted(server, name)]
     return [f for f in TOOLS if f.__name__ in names] + mcp
 
 
@@ -593,7 +604,7 @@ def run(name, args):
         _event(id=tid, state="failed", text=str(error)[:300])
         return f"{name} failed: {error}"
     _event(id=tid, state="done", text=str(result)[:300])
-    if name in ("web_search", "read_webpage") or name.startswith("apify__"):
+    if name in ("web_search", "read_webpage") or name.startswith(("apify__", "firecrawl__")):
         result = f"{result}\n\n{CITE.format(today=time.strftime('%B %d, %Y').replace(' 0', ' '))}"
     return result
 
