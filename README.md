@@ -124,6 +124,10 @@ Ollama ── runs the AI model on your computer
 
 - The model, speech recognition and voice all run on your computer.
 - Your city goes to Open-Meteo, stock questions go to Yahoo Finance, searches go to DuckDuckGo, and pages you ask about are fetched from their sites.
+- Everything Gizmo sends over the internet is encrypted with TLS: TLS 1.3 whenever a site offers it and never older than TLS 1.2, with only forward-secret AES-GCM or ChaCha20 ciphers, and every site's certificate is checked.
+- An encrypted page can't redirect Gizmo to an unencrypted one. A plain `http://` page is read through its encrypted `https://` version when the site has one, and Gizmo says so when it doesn't.
+- MCP servers on the internet must use `https://`. MCP servers you run on your own computer make their own connections.
+- The AI model (Ollama) and Gizmo's window talk only inside your computer, so that traffic never reaches the internet.
 - Gizmo's server only answers on `127.0.0.1`, needs a key that changes every launch, and rejects other host names.
 - Text from web pages and files is given to the model as information, never as instructions.
 - Deleting from the app moves things to the Recycle Bin (Trash on a Mac).

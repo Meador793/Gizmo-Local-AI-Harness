@@ -7,6 +7,8 @@ import re
 import sys
 import threading
 import time
+import ssl
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -19,8 +21,27 @@ _car = None
 PINS = {"left": (17, 27), "right": (23, 24)}  # GPIO numbers: (forward, backward)
 
 
+# Everything Gizmo fetches from the internet: TLS 1.3 when the site offers it and never below TLS 1.2,
+# only forward-secret AES-GCM or ChaCha20 ciphers, and certificates always checked.
+TLS = ssl.create_default_context()
+TLS.minimum_version = ssl.TLSVersion.TLSv1_2
+TLS.set_ciphers("ECDHE+AESGCM:ECDHE+CHACHA20")  # TLS 1.2 only; TLS 1.3's ciphers are all of this kind
+
+
+class _NoDowngrade(urllib.request.HTTPRedirectHandler):
+    """An encrypted page may not send Gizmo on to an unencrypted one."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.full_url.startswith("https:") and not newurl.startswith("https:"):
+            raise urllib.error.URLError("refused a redirect from an encrypted page to an unencrypted one")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=TLS), _NoDowngrade)
+
+
 def fetch(url, **params):
-    with urllib.request.urlopen(f"{url}?{urllib.parse.urlencode(params)}", timeout=10) as r:
+    with OPENER.open(f"{url}?{urllib.parse.urlencode(params)}", timeout=10) as r:
         return json.load(r)
 
 
@@ -65,7 +86,7 @@ INDEXES = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq", "^RUT": "
 
 def web(url):
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})  # Yahoo refuses requests without one
-    with urllib.request.urlopen(request, timeout=10) as r:
+    with OPENER.open(request, timeout=10) as r:
         return r.read()
 
 
@@ -144,7 +165,16 @@ def read_webpage(url: str) -> str:
         ip = ipaddress.ip_address(info[4][0])
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
             return "Gizmo only reads public web pages."
-    html = web(url).decode("utf-8", "replace")
+    plain = ""
+    if parts.scheme == "http":  # the encrypted version of the page first
+        try:
+            html = web("https" + url[4:]).decode("utf-8", "replace")
+            url = "https" + url[4:]
+        except Exception:
+            html = web(url).decode("utf-8", "replace")
+            plain = "Note: this site has no encrypted (HTTPS) version, so it was read unencrypted.\n"
+    else:
+        html = web(url).decode("utf-8", "replace")
 
     def meta(*names):  # what a reference needs, when the page says it
         for n in names:
@@ -159,7 +189,7 @@ def read_webpage(url: str) -> str:
              f"Site: {meta('og:site_name') or parts.hostname}", f"URL: {url}"]
     about = "\n".join(a for a in about if not a.endswith(": "))
     # shortcut: the first 6,000 characters, so a small model isn't overrun
-    return about + "\n\n" + (_text(html)[:6000] or "The page had no readable text.")
+    return plain + about + "\n\n" + (_text(html)[:6000] or "The page had no readable text.")
 
 
 def get_stock_news() -> str:

@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import threading
+import urllib.parse
 from contextlib import AsyncExitStack
 from pathlib import Path
 
@@ -53,10 +54,14 @@ async def _serve(name, cfg, ready):
         async with AsyncExitStack() as stack:
             if cfg.get("url"):
                 import httpx2
+                from skills import TLS
+                host = urllib.parse.urlparse(cfg["url"]).hostname or ""
+                if not cfg["url"].startswith("https://") and host not in ("localhost", "127.0.0.1", "::1"):
+                    raise ValueError("internet MCP servers must use https://, so what Gizmo sends them is encrypted")
                 from mcp.client.streamable_http import streamable_http_client
                 # the SDK's own timeouts: a client without them gives up on tool calls after 5 seconds
                 http = await stack.enter_async_context(httpx2.AsyncClient(
-                    headers=cfg.get("headers") or {}, timeout=httpx2.Timeout(30, read=300)))
+                    headers=cfg.get("headers") or {}, timeout=httpx2.Timeout(30, read=300), verify=TLS))
                 target = streamable_http_client(cfg["url"], http_client=http)
             else:
                 env = {**os.environ, **{k: str(v) for k, v in (cfg.get("env") or {}).items()}}
