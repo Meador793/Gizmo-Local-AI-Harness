@@ -1,5 +1,7 @@
 # Gizmo Desktop
 
+![Gizmo answering a weather question and building a website, over the Waves background](docs/gizmo.jpg)
+
 An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI model through [Ollama](https://ollama.com), streams its replies as you watch, and can listen for "Hey Gizmo" and talk back. Your conversations stay on your computer.
 
 - **Type or talk:** text replies by default; turn on the microphone and the voice in Settings.
