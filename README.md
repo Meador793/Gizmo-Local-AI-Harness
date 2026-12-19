@@ -9,7 +9,8 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Conversations:** each launch starts a fresh one and saves the last. Saved conversations sit on the right, where you can pin or delete them.
 - **Tools and building:** Gizmo can read and write files and run commands in a workspace folder, and use tools from any [MCP server](https://modelcontextprotocol.io), like LM Studio and Claude Desktop. It asks before every change, right in the conversation: **Allow once**, **Always allow** or **Don't allow**.
 - **Any Ollama model:** pick one from the menu, or drop in a `.gguf` file. 🔨 marks models trained to use tools.
-- **Your own backgrounds:** put photos in `app/web/bg`.
+- **17 photo backgrounds** (Helicopter by default), or add your own to `app/web/bg`.
+- **Web scraping with [Apify](https://apify.com):** paste your Apify token in Settings, and Gizmo can use Apify's scrapers. Anything Gizmo takes from the web, a page or Apify, it cites in APA style with a References list.
 
 ## Download
 
@@ -43,7 +44,7 @@ To update, download the new version and run its installer. Your settings, conver
 
 ## Using Gizmo
 
-Double-click Gizmo. It's ready as soon as the window opens. Try:
+Double-click Gizmo. It opens full screen and ready, showing just the conversation; **Settings** and **Conversations** at the top open the side panels. Try:
 
 - "What's the weather this weekend?" (set your city in Settings first)
 - "How's the stock market?"
@@ -58,6 +59,10 @@ If replies are slow, open **Settings → Details and errors**. Each reply prints
 ## Tools, MCP servers and building
 
 **Workspace:** Gizmo builds things in a workspace folder (Settings → Tools and MCP servers; it's `Gizmo/app/workspace` unless you choose another). There it can list and read files freely, but it asks before it writes a file or runs a command. Ask something like "build me a one-page website about my dog" or "write a Python script that renames my photos by date".
+
+**Apify (web scraping):** get a token at [apify.com](https://apify.com) → Settings → API & Integrations and paste it into **Settings → Tools and MCP servers → Apify API token**. Gizmo connects to Apify's hosted server (`https://mcp.apify.com`) and uses it when you ask it to scrape, crawl or extract something. Apify's free plan includes monthly credits; Gizmo asks before each Apify tool runs.
+
+**Citations:** whatever Gizmo takes from the web (search, a page, or Apify), it cites in APA style (7th edition): (Author, Year) in the text and a References list at the end, with the date retrieved when a page has no date.
 
 **MCP servers:** paste your servers into **Settings → Tools and MCP servers** in the same `mcp.json` format as Claude Desktop and LM Studio, then click **Save and connect**. Each server's status shows underneath. For example:
 
@@ -89,7 +94,7 @@ claude --model qwen3.5:4b
 
 Gizmo shows any `.jpg` in `Gizmo/app/web/bg` (in your home folder after installing) as a background choice. Name the files in lowercase with dashes, such as `mountain-lake.jpg`, which shows up as "Mountain Lake". Wide photos at least 2560 pixels across look sharp on most screens. Restart Gizmo after adding photos.
 
-No photos ship with this repo, so check the license of any photo you add. [Unsplash](https://unsplash.com) and [Pexels](https://www.pexels.com) photos are free to use.
+Gizmo comes with 17 backgrounds and opens on Helicopter. Pick another from the menu at the top.
 
 ## How it works
 

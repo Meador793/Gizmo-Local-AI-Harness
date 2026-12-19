@@ -152,6 +152,8 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
     <div class="card" id="tcard" hidden>
       <h2>Tools and MCP servers</h2>
       <label for="workspace">Workspace folder, where Gizmo builds things</label><input id="workspace" placeholder="Gizmo's own workspace folder">
+      <label for="apify">Apify API token, for web scraping (apify.com → Settings → API &amp; Integrations)</label>
+      <input id="apify" type="password" autocomplete="off" spellcheck="false" placeholder="apify_api_…">
       <label for="mcp">MCP servers (mcp.json, the same format as Claude Desktop and LM Studio)</label>
       <textarea id="mcp" spellcheck="false" placeholder='{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Documents"]}}}'></textarea>
       <div class="row"><button id="mcpsave">Save and connect</button></div>
@@ -205,7 +207,7 @@ fetch('bg/list.json').then(r => r.json()).then(({names}) => {
   pick.hidden = !names.length;  // no photos: the plain colour background
   if (!names.length) return;
   for (const n of names) pick.append(new Option(n.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' '), n));
-  if (!names.includes(theme)) theme = names.includes('lake') ? 'lake' : names[0];
+  if (!names.includes(theme)) theme = names.includes('helicopter') ? 'helicopter' : names[0];
 pick.value = theme;
 pick.onchange = () => {
   theme = pick.value;
@@ -218,7 +220,7 @@ const main = document.getElementById('main');
 for (const [id, cls, key] of [['sideBtn', 'closed', 'gizmo-side'], ['histBtn', 'nohist', 'gizmo-hist']]) {  // panels that fold away
   const b = document.getElementById(id);
   const set = open => { main.classList.toggle(cls, !open); b.setAttribute('aria-expanded', open); };
-  let open = true; try { open = localStorage.getItem(key) !== 'closed'; } catch {}
+  let open = false; try { open = localStorage.getItem(key) === 'open'; } catch {}  // just the conversation, at first
   set(open);
   b.onclick = () => { open = !open; set(open); try { localStorage.setItem(key, open ? 'open' : 'closed'); } catch {} };
 }

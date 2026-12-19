@@ -19,12 +19,23 @@ _loop = asyncio.new_event_loop()
 
 
 def config():
-    """The servers in mcp.json, or {} if there is none."""
+    """The servers in mcp.json, plus Apify when there's an Apify token in Settings."""
     try:
         servers = json.loads(CONFIG.read_text(encoding="utf-8")).get("mcpServers", {})
     except (OSError, ValueError, AttributeError):
-        return {}
-    return servers if isinstance(servers, dict) else {}
+        servers = {}
+    servers = servers if isinstance(servers, dict) else {}
+    token = _setting("apify_token")
+    if token and "apify" not in servers:  # Apify's hosted server: web scraping with thousands of ready-made scrapers
+        servers["apify"] = {"url": "https://mcp.apify.com", "headers": {"Authorization": f"Bearer {token}"}}
+    return servers
+
+
+def _setting(key):
+    try:
+        return json.loads((HERE / "settings.json").read_text(encoding="utf-8")).get(key)
+    except (OSError, ValueError):
+        return None
 
 
 def _text(result):

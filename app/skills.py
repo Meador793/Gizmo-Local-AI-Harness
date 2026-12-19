@@ -144,8 +144,22 @@ def read_webpage(url: str) -> str:
         ip = ipaddress.ip_address(info[4][0])
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
             return "Gizmo only reads public web pages."
+    html = web(url).decode("utf-8", "replace")
+
+    def meta(*names):  # what a reference needs, when the page says it
+        for n in names:
+            m = re.search(rf'<meta[^>]+(?:name|property)=["\']{n}["\'][^>]*content=["\']([^"\']+)', html, re.I)
+            if m:
+                return _text(m[1])
+        return ""
+
+    title = meta("og:title", "citation_title") or _text((re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S) or [None, ""])[1])
+    about = [f"Title: {title}" if title else "", f"Author: {meta('author', 'citation_author', 'article:author')}",
+             f"Published: {meta('article:published_time', 'citation_publication_date', 'date', 'pubdate')}",
+             f"Site: {meta('og:site_name') or parts.hostname}", f"URL: {url}"]
+    about = "\n".join(a for a in about if not a.endswith(": "))
     # shortcut: the first 6,000 characters, so a small model isn't overrun
-    return _text(web(url).decode("utf-8", "replace"))[:6000] or "The page had no readable text."
+    return about + "\n\n" + (_text(html)[:6000] or "The page had no readable text.")
 
 
 def get_stock_news() -> str:
@@ -524,7 +538,8 @@ def tools_for(text):
         names.add("use_skill")
     words = _words(text)
     mcp = [tool for gizmo, (server, name, tool) in mcp_host.TOOLS.items()
-           if re.search(r"\b(mcp|tools?)\b", text, re.I) or words & _words(f"{server} {name.replace('_', ' ')}")]
+           if re.search(r"\b(mcp|tools?)\b", text, re.I) or words & _words(f"{server} {name.replace('_', ' ')}")
+           or (server == "apify" and re.search(r"\b(scrap\w*|crawl\w*|extract)\b", text, re.I))]
     return [f for f in TOOLS if f.__name__ in names] + mcp
 
 
@@ -548,7 +563,15 @@ def run(name, args):
         _event(id=tid, state="failed", text=str(error)[:300])
         return f"{name} failed: {error}"
     _event(id=tid, state="done", text=str(result)[:300])
+    if name in ("web_search", "read_webpage") or name.startswith("apify__"):
+        result = f"{result}\n\n{CITE.format(today=time.strftime('%B %d, %Y').replace(' 0', ' '))}"
     return result
+
+
+# every model, big or small, gets the pattern with each web result, not only once in its instructions
+CITE = ("[Cite what you use from this in APA style (7th edition). In the text: (Author or Site, Year). At the end, "
+        "under References: Author, A. A. (Year, Month Day). Title of page. Site Name. URL\n"
+        "No author: start with the title. No date: write (n.d.) and end with: Retrieved {today}, from URL]")
 
 
 if __name__ == "__main__":  # motor test: put the wheels off the ground first

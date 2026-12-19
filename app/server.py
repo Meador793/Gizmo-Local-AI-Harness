@@ -334,7 +334,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             old = load_settings().get("model")
             save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think",
-                                                                   "speak", "listen", "city", "name", "workspace")})
+                                                                   "speak", "listen", "city", "name", "workspace",
+                                                                   "apify_token")})
             def apply():
                 restart()
                 if old != load_settings().get("model"):
@@ -476,16 +477,20 @@ def quit_all():
 def open_window(url):
     if os.environ.get("GIZMO_NO_WINDOW"):
         return
+    # Gizmo's own browser profile: an Edge or Chrome that's already open ignores --start-maximized,
+    # but a separate profile always starts a window of its own, which then honours it
+    flags = [f"--app={url}", "--start-maximized", f"--user-data-dir={HERE / '.browser'}", "--no-first-run",
+             "--no-default-browser-check"]
     if os.name == "nt":  # Edge's app mode: a plain window with no tabs or address bar
         for base in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", ""), os.environ.get("LOCALAPPDATA", "")):
             edge = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
             if edge.exists():
-                subprocess.Popen([str(edge), f"--app={url}", "--start-maximized"])
+                subprocess.Popen([str(edge), *flags])
                 return
     if sys.platform == "darwin":  # Chrome's or Edge's app mode on a Mac, if either is installed
         for name in ("Google Chrome", "Microsoft Edge"):
             if Path(f"/Applications/{name}.app").exists():
-                subprocess.Popen(["open", "-na", name, "--args", f"--app={url}", "--start-maximized"])
+                subprocess.Popen(["open", "-na", name, "--args", *flags])
                 return
     webbrowser.open(url)
 

@@ -9,7 +9,7 @@ pack() {  # pack <zip name> <installer file> [chip]
   mkdir -p "$dir"
   cp -R app "$dir/app"
   cp README.md LICENSE "$dir/"
-  find "$dir" \( -name __pycache__ -o -name memory.json -o -name saved -o -name .server.json \) -prune -exec rm -rf {} +
+  find "$dir" \( -name __pycache__ -o -name memory.json -o -name saved -o -name .server.json -o -name .browser -o -name workspace -o -name mcp.json \) -prune -exec rm -rf {} +
   if [ -n "${3:-}" ]; then
     rm "$dir/app/install.ps1" "$dir/app/gizmo.ico"
     printf '#!/bin/bash\n# Double-click to install Gizmo on this Mac.\nGIZMO_ARCH=%s bash "$(dirname "$0")/app/install-mac.sh" || true\necho\nread -n 1 -s -r -p "Press any key to close this window."\n' "$3" > "$dir/$2"

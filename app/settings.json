@@ -1,8 +1,8 @@
 {
   "name": "Gizmo",
-  "city": "",
   "model": "qwen3.5:4b",
   "listen": true,
   "speak": false,
-  "think": false
+  "think": false,
+  "city": ""
 }
