@@ -49,7 +49,7 @@ main.nohist #history{display:none}
 .tool .row{margin-top:8px}
 .tool .row button{min-height:44px}
 .tool .row button.quiet{color:#fff;border-color:rgba(255,255,255,.7)}
-#mcp{width:100%;min-height:9em;font:13px ui-monospace,Consolas,monospace;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);padding:8px;box-sizing:border-box}
+#mcp,#lessons{width:100%;min-height:9em;font:13px ui-monospace,Consolas,monospace;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);padding:8px;box-sizing:border-box}
 #history{overflow:auto;align-self:start;max-height:100%}
 #history h3{font-size:15px;margin:14px 0 0;color:var(--soft)}
 #history .list li .open{flex:1;min-width:0;text-align:left;background:none;border:0;color:inherit;padding:4px 0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
@@ -165,6 +165,13 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
       <ul class="list" id="mcplist" aria-label="MCP servers"></ul>
       <p class="hint">Gizmo asks before it writes a file, runs a command or uses an MCP tool. Answer under the message in the conversation.</p>
       <div class="row"><button class="quiet" id="forget" hidden>Ask before every tool again</button></div>
+    </div>
+    <div class="card" id="lcard" hidden>
+      <h2>What Gizmo has learned</h2>
+      <p class="hint">When you correct Gizmo, or it fixes its own mistake, it can save a lesson (after you allow it) and follows it from then on. One lesson per line. Edit or delete any of them.</p>
+      <label for="lessons">Lessons</label>
+      <textarea id="lessons" spellcheck="true" placeholder="- Give temperatures in Fahrenheit"></textarea>
+      <div class="row"><button id="lsave">Save lessons</button></div>
     </div>
     <div class="card"><details><summary>Details and errors</summary><pre id="log"></pre></details></div>
   </aside>

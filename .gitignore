@@ -14,3 +14,4 @@ app/.server.json
 app/workspace/
 app/mcp.json
 app/.browser/
+app/lessons.md

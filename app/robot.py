@@ -186,7 +186,10 @@ def main():
                        "your work, and keep going until it's done. The user approves each change. "
                        "To read, scrape or research web pages, use Firecrawl's tools; use Apify only for specific platforms such "
                        "as social media, maps or online stores. When you use anything from the web, Firecrawl or Apify, "
-                       "cite it in APA style: (Author, Year) in the text and a References list at the end.")
+                       "cite it in APA style: (Author, Year) in the text and a References list at the end. When the user "
+                       "corrects you, or something fails and you work out a fix, save one short lesson with learn_lesson "
+                       "so you do better from now on. After a task you might be asked to do again, offer to save its "
+                       "steps with save_skill.")
     if skill_names := skills.skill_list():
         system += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
                    + "\n".join(f"- {name}: {desc}" for name, desc in skill_names))
@@ -195,6 +198,9 @@ def main():
         """The instructions and options for a turn. Without tools they stay the same, so Ollama reuses its reading."""
         files = skills.attached_text()
         prompt = system + (f"\nThe user attached these files. Use them when they help:\n{files}" if files else "")
+        learned = skills.lessons()  # read every turn, so a lesson counts from the next message on
+        if learned:
+            prompt += f"\nLessons you learned from past mistakes. Follow them:\n{learned}"
         tools = skills.tools_for(text) if "tools" in caps else []  # a model you added may lack tools
         extra = {"tools": tools} if tools else {}
         extra.update(no_think)

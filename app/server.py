@@ -211,7 +211,8 @@ def state(refresh=False):
             "saved": [{"name": n, "first": first_line(n)} for n in listing("saved")],
             "pinned": [n for n in s.get("pinned", []) if (FOLDERS["saved"] / n).exists()],
             "skills": listing("skills"), "knowledge": have, "tools_models": tool_models(),
-            "mcp": (HERE / "mcp.json").read_text(encoding="utf-8") if (HERE / "mcp.json").exists() else ""}
+            "mcp": (HERE / "mcp.json").read_text(encoding="utf-8") if (HERE / "mcp.json").exists() else "",
+            "lessons": (HERE / "lessons.md").read_text(encoding="utf-8") if (HERE / "lessons.md").exists() else ""}
 
 
 _tool_models = {}
@@ -364,6 +365,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/forget-tools":  # ask before every tool again
             save_settings({"always_allow": []})
             threading.Thread(target=restart, daemon=True).start()
+            return self.send(200, {})
+        if path == "/api/lessons":  # what Gizmo learned, as edited in Settings
+            text = "\n".join(line.strip() for line in str(msg.get("text", "")).splitlines() if line.strip())[:20000]
+            (HERE / "lessons.md").write_text(text + ("\n" if text else ""), encoding="utf-8")
             return self.send(200, {})
         if path == "/api/mcp":  # mcp.json, as typed in Settings
             text = str(msg.get("text", ""))

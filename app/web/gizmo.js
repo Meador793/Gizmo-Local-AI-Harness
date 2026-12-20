@@ -144,6 +144,7 @@ async function refresh(again) {
   $('apify').value = s.apify_token || '';
   $('firecrawl').value = s.firecrawl_key || '';
   if (document.activeElement !== $('mcp')) $('mcp').value = st.mcp || '';
+  if (document.activeElement !== $('lessons')) $('lessons').value = st.lessons || '';
   $('forget').hidden = !(s.always_allow || []).length;
   $('forget').title = (s.always_allow || []).join(', ');
   $('speed').value = s.speech_speed || 1;
@@ -151,7 +152,7 @@ async function refresh(again) {
   $('speak').checked = !!s.speak;
   $('listen').checked = s.listen !== false;
   $('nollama').hidden = st.models !== null;
-  $('pick').hidden = $('history').hidden = $('kcard').hidden = $('tcard').hidden = false;
+  $('pick').hidden = $('history').hidden = $('kcard').hidden = $('tcard').hidden = $('lcard').hidden = false;
   attached = s.attached || [];
   lists(st);
   if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
@@ -343,4 +344,8 @@ $('mcpsave').onclick = async () => {
   catch (e) { say(e.message); }
 };
 $('forget').onclick = async () => { await api('forget-tools', {}); say('Gizmo will ask before every tool again.'); refresh(); };
+$('lsave').onclick = async () => {
+  try { await api('lessons', {text: $('lessons').value}); say('Lessons saved. Gizmo follows them from the next message.'); }
+  catch (e) { say(e.message); }
+};
 }

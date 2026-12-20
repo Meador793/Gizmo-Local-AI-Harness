@@ -10,6 +10,7 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Skills:** drop a skill folder (one with a `SKILL.md`) into Settings → Skills; Gizmo reads its `SKILL.md` and any reference files it points to. Comes with [icm-architect](https://github.com/RinDig/icm-architect): ask Gizmo to "ICM this" or "build me a workspace for…".
 - **Conversations:** each launch starts a fresh one and saves the last. Saved conversations sit on the right, where you can pin or delete them.
 - **Tools and building:** Gizmo can read and write files and run commands in a workspace folder, and use tools from any [MCP server](https://modelcontextprotocol.io), like LM Studio and Claude Desktop. It asks before every change, right in the conversation: **Allow once**, **Always allow** or **Don't allow**.
+- **Learns from its mistakes:** when you correct Gizmo, or it fixes its own mistake, it saves a short lesson and follows it from then on. It can also turn a task it did into a reusable skill. You approve each one, and can edit them in Settings.
 - **Any Ollama model:** pick one from the menu, or drop in a `.gguf` file. 🔨 marks models trained to use tools.
 - **17 photo backgrounds** (Helicopter by default), or add your own to `app/web/bg`.
 - **Web scraping:** [Firecrawl](https://firecrawl.dev) is built in, free with no account, for reading, scraping and researching any web page or PDF. Add an [Apify](https://apify.com) token for social media, maps and online stores. Anything Gizmo takes from the web, it cites in APA style with a References list.
@@ -95,6 +96,14 @@ claude --model qwen3.5:4b
 ```
 
 (On Windows use `set` instead of `export`.) Agents that use the OpenAI format, such as Cline and OpenCode, can use `http://localhost:11434/v1`.
+
+## Self-improvement
+
+Gizmo improves its own harness (the rules, skills and memory around the AI model) as it goes, an idea from Cole Medin's video [Let Your AI Agent Do ITS OWN Harness Engineering](https://www.youtube.com/watch?v=TVhhmhvCovg):
+
+- **Lessons:** when you correct Gizmo ("no, give it in Fahrenheit from now on"), or a tool fails and Gizmo works out a fix, it saves one short rule with `learn_lesson`. Every conversation after that starts with Gizmo's lessons, so the same mistake isn't repeated. The newest 50 are kept, in `app/lessons.md`.
+- **Skills:** after a task you might ask for again, Gizmo offers to save its steps as a skill with `save_skill`, which writes `app/skills/NAME/SKILL.md`. Next time Gizmo reads that skill before doing the task.
+- **You decide:** both show as approval cards in the conversation first. **Settings → What Gizmo has learned** lists every lesson to edit or delete, and skills can be deleted under **Settings → Skills**.
 
 ## Backgrounds
 

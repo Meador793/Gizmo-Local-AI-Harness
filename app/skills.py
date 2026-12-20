@@ -519,7 +519,49 @@ def run_command(command: str) -> str:
     return f"Exit code {done.returncode}.\n" + (out[-8000:] or "(no output)")
 
 
-ASK = {"write_file", "run_command"}  # tools that change this computer; MCP tools always ask too
+LESSONS = HERE / "lessons.md"  # rules Gizmo learned from its mistakes; it reads them in every conversation
+
+
+def lessons():
+    try:
+        return LESSONS.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def learn_lesson(lesson: str) -> str:
+    """Save a lesson so you do better from now on: a rule learned from the user's correction or from a mistake you
+    fixed. The user approves it first.
+
+    Args:
+        lesson: One short rule in your own words, such as "Give temperatures in Fahrenheit".
+    """
+    lesson = " ".join(lesson.split())[:300]
+    if not lesson:
+        return "There was no lesson to save."
+    kept = [line for line in lessons().splitlines() if line.strip() and line[2:] != lesson]
+    LESSONS.write_text("\n".join((kept + [f"- {lesson}"])[-50:]) + "\n", encoding="utf-8")  # the newest 50
+    return f"Learned: {lesson}"
+
+
+def save_skill(name: str, description: str, instructions: str) -> str:
+    """Save a reusable skill: the steps for a kind of task you just did and may do again. The user approves it first.
+
+    Args:
+        name: A short name in lowercase with dashes, such as "weekly-report".
+        description: One sentence on when to use the skill.
+        instructions: The steps, written so you can follow them next time.
+    """
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "skill"
+    folder = SKILLS / slug
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SKILL.md").write_text(f"---\nname: {slug}\ndescription: {' '.join(description.split())[:300]}\n---\n\n"
+                                     f"{instructions.strip()}\n", encoding="utf-8")
+    return f"Saved the skill {slug}."
+
+
+ASK = {"write_file", "run_command", "learn_lesson", "save_skill"}  # tools that change this computer or Gizmo itself;
+# MCP tools always ask too
 _ids = iter(range(1, 10**9))
 
 
@@ -557,7 +599,10 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
           (r"\b(build|code|coding|program|script|apps?|website|html|css|python|javascript|project|folders?|workspace|"
            r"write|create|make|run|command|terminal|install|compile|debug|fix|edit|files?)\b",
            ["list_files", "read_file", "write_file", "run_command"]),
-          (r"\b(drive|forward|backward|turn|move)\b", ["drive"])]
+          (r"\b(drive|forward|backward|turn|move)\b", ["drive"]),
+          # a correction, or a task worth keeping: Gizmo may save what it learned
+          (r"\b(no|wrong|incorrect|not what|don'?t|do not|never|always|remember|next time|instead|stop|mistake|"
+           r"forgot|actually|prefer|from now on|skill)\b", ["learn_lesson", "save_skill"])]
 
 
 def tools_for(text):
@@ -581,11 +626,13 @@ def tools_for(text):
         return bool(re.search(r"\b(mcp|tools?)\b", text, re.I) or words & _words(f"{server} {name.replace('_', ' ')}"))
 
     mcp = [tool for server, name, tool in mcp_host.TOOLS.values() if wanted(server, name)]
+    if names or mcp:  # whenever Gizmo uses tools, it may also note what it learned from them
+        names |= {"learn_lesson"}
     return [f for f in TOOLS if f.__name__ in names] + mcp
 
 
 TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill,
-          list_files, read_file, write_file, run_command]
+          list_files, read_file, write_file, run_command, learn_lesson, save_skill]
          + ([drive] if SETTINGS.get("car") else []))
 
 
@@ -602,7 +649,7 @@ def run(name, args):
     except Exception as error:  # the model hears the failure instead of Gizmo crashing
         print(name, "failed:", error)
         _event(id=tid, state="failed", text=str(error)[:300])
-        return f"{name} failed: {error}"
+        return f"{name} failed: {error}. If you find out how to avoid this, save it with learn_lesson."
     _event(id=tid, state="done", text=str(result)[:300])
     if name in ("web_search", "read_webpage") or name.startswith(("apify__", "firecrawl__")):
         result = f"{result}\n\n{CITE.format(today=time.strftime('%B %d, %Y').replace(' 0', ' '))}"
