@@ -540,7 +540,7 @@ def learn_lesson(lesson: str) -> str:
     if not lesson:
         return "There was no lesson to save."
     kept = [line for line in lessons().splitlines() if line.strip() and line[2:] != lesson]
-    LESSONS.write_text("\n".join((kept + [f"- {lesson}"])[-50:]) + "\n", encoding="utf-8")  # the newest 50
+    LESSONS.write_text("\n".join((kept + [f"- {lesson}"])[-150:]) + "\n", encoding="utf-8")  # the newest 150
     return f"Learned: {lesson}"
 
 

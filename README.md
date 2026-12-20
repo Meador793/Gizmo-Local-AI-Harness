@@ -101,7 +101,7 @@ claude --model qwen3.5:4b
 
 Gizmo improves its own harness (the rules, skills and memory around the AI model) as it goes, an idea from Cole Medin's video [Let Your AI Agent Do ITS OWN Harness Engineering](https://www.youtube.com/watch?v=TVhhmhvCovg):
 
-- **Lessons:** when you correct Gizmo ("no, give it in Fahrenheit from now on"), or a tool fails and Gizmo works out a fix, it saves one short rule with `learn_lesson`. Every conversation after that starts with Gizmo's lessons, so the same mistake isn't repeated. The newest 50 are kept, in `app/lessons.md`.
+- **Lessons:** when you correct Gizmo ("no, give it in Fahrenheit from now on"), or a tool fails and Gizmo works out a fix, it saves one short rule with `learn_lesson`. Every conversation after that starts with Gizmo's lessons, so the same mistake isn't repeated. The newest 150 are kept, in `app/lessons.md`.
 - **Skills:** after a task you might ask for again, Gizmo offers to save its steps as a skill with `save_skill`, which writes `app/skills/NAME/SKILL.md`. Next time Gizmo reads that skill before doing the task.
 - **You decide:** both show as approval cards in the conversation first. **Settings → What Gizmo has learned** lists every lesson to edit or delete, and skills can be deleted under **Settings → Skills**.
 
