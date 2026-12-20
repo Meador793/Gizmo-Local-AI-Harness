@@ -212,7 +212,12 @@ def state(refresh=False):
             "pinned": [n for n in s.get("pinned", []) if (FOLDERS["saved"] / n).exists()],
             "skills": listing("skills"), "knowledge": have, "tools_models": tool_models(),
             "mcp": (HERE / "mcp.json").read_text(encoding="utf-8") if (HERE / "mcp.json").exists() else "",
-            "lessons": (HERE / "lessons.md").read_text(encoding="utf-8") if (HERE / "lessons.md").exists() else ""}
+            "lessons": lessons_page()}
+
+
+def lessons_page():
+    import lessons
+    return lessons.as_text()
 
 
 _tool_models = {}
@@ -367,9 +372,12 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=restart, daemon=True).start()
             return self.send(200, {})
         if path == "/api/lessons":  # what Gizmo learned, as edited in Settings
-            text = "\n".join(line.strip() for line in str(msg.get("text", "")).splitlines() if line.strip())[:20000]
-            (HERE / "lessons.md").write_text(text + ("\n" if text else ""), encoding="utf-8")
+            import lessons
+            lessons.from_text(str(msg.get("text", ""))[:200_000])
             return self.send(200, {})
+        if path == "/api/consolidate":  # merge duplicates, promote recurring lessons, retire harmful ones
+            import lessons
+            return self.send(200, {"note": lessons.consolidate()})
         if path == "/api/mcp":  # mcp.json, as typed in Settings
             text = str(msg.get("text", ""))
             try:

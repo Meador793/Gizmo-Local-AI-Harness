@@ -168,10 +168,10 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
     </div>
     <div class="card" id="lcard" hidden>
       <h2>What Gizmo has learned</h2>
-      <p class="hint">When you correct Gizmo, or it fixes its own mistake, it can save a lesson (after you allow it) and follows it from then on. One lesson per line. Edit or delete any of them.</p>
-      <label for="lessons">Lessons</label>
-      <textarea id="lessons" spellcheck="true" placeholder="- Give temperatures in Fahrenheit"></textarea>
-      <div class="row"><button id="lsave">Save lessons</button></div>
+      <p class="hint">When you correct Gizmo, or it fixes its own mistake, it saves a lesson (after you allow it). Each message uses only the lessons that fit it. A lesson learned 3 times becomes a permanent rule; one that keeps getting corrected is retired. Edit, move or delete lessons below: "## topic" starts a topic, one "- lesson" per line.</p>
+      <label for="lessons">Lessons, by topic</label>
+      <textarea id="lessons" spellcheck="true" placeholder="## weather&#10;- Give temperatures in Fahrenheit"></textarea>
+      <div class="row"><button id="lsave">Save lessons</button><button class="quiet" id="ltidy">Tidy up now</button></div>
     </div>
     <div class="card"><details><summary>Details and errors</summary><pre id="log"></pre></details></div>
   </aside>

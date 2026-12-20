@@ -519,29 +519,16 @@ def run_command(command: str) -> str:
     return f"Exit code {done.returncode}.\n" + (out[-8000:] or "(no output)")
 
 
-LESSONS = HERE / "lessons.md"  # rules Gizmo learned from its mistakes; it reads them in every conversation
-
-
-def lessons():
-    try:
-        return LESSONS.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-
-def learn_lesson(lesson: str) -> str:
+def learn_lesson(lesson: str, topic: str = "general") -> str:
     """Save a lesson so you do better from now on: a rule learned from the user's correction or from a mistake you
     fixed. The user approves it first.
 
     Args:
         lesson: One short rule in your own words, such as "Give temperatures in Fahrenheit".
+        topic: One or two words for what it's about, such as "weather" or "coding".
     """
-    lesson = " ".join(lesson.split())[:300]
-    if not lesson:
-        return "There was no lesson to save."
-    kept = [line for line in lessons().splitlines() if line.strip() and line[2:] != lesson]
-    LESSONS.write_text("\n".join((kept + [f"- {lesson}"])[-150:]) + "\n", encoding="utf-8")  # the newest 150
-    return f"Learned: {lesson}"
+    import lessons
+    return lessons.learn(lesson, topic)
 
 
 def save_skill(name: str, description: str, instructions: str) -> str:

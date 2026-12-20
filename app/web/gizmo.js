@@ -344,6 +344,9 @@ $('mcpsave').onclick = async () => {
   catch (e) { say(e.message); }
 };
 $('forget').onclick = async () => { await api('forget-tools', {}); say('Gizmo will ask before every tool again.'); refresh(); };
+$('ltidy').onclick = async () => {
+  try { const r = await api('consolidate', {}); say(r.note); refresh(); } catch (e) { say(e.message); }
+};
 $('lsave').onclick = async () => {
   try { await api('lessons', {text: $('lessons').value}); say('Lessons saved. Gizmo follows them from the next message.'); }
   catch (e) { say(e.message); }

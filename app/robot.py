@@ -194,13 +194,18 @@ def main():
         system += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
                    + "\n".join(f"- {name}: {desc}" for name, desc in skill_names))
 
+    import lessons
+    print("Lessons:", lessons.consolidate())  # merge, promote and retire before the first message
+    used_lessons = []
+
     def request(text=""):
         """The instructions and options for a turn. Without tools they stay the same, so Ollama reuses its reading."""
         files = skills.attached_text()
         prompt = system + (f"\nThe user attached these files. Use them when they help:\n{files}" if files else "")
-        learned = skills.lessons()  # read every turn, so a lesson counts from the next message on
-        if learned:
-            prompt += f"\nLessons you learned from past mistakes. Follow them:\n{learned}"
+        if text:  # the user's reply shows how the lessons used last time did; then pick the ones that fit this message
+            lessons.score(used_lessons, text)
+            learned, used_lessons[:] = lessons.for_message(text)
+            prompt += learned
         tools = skills.tools_for(text) if "tools" in caps else []  # a model you added may lack tools
         extra = {"tools": tools} if tools else {}
         extra.update(no_think)

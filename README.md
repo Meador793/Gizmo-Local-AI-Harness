@@ -99,11 +99,15 @@ claude --model qwen3.5:4b
 
 ## Self-improvement
 
-Gizmo improves its own harness (the rules, skills and memory around the AI model) as it goes, an idea from Cole Medin's video [Let Your AI Agent Do ITS OWN Harness Engineering](https://www.youtube.com/watch?v=TVhhmhvCovg):
+Gizmo improves its own harness (the rules, skills and memory around the AI model) as it goes. The idea comes from Cole Medin's video [Let Your AI Agent Do ITS OWN Harness Engineering](https://www.youtube.com/watch?v=TVhhmhvCovg); the lesson index, injection limits, scoring and promotion follow Claude Code's memory index and self-improvement tools like claude-learns and claude-skills:
 
-- **Lessons:** when you correct Gizmo ("no, give it in Fahrenheit from now on"), or a tool fails and Gizmo works out a fix, it saves one short rule with `learn_lesson`. Every conversation after that starts with Gizmo's lessons, so the same mistake isn't repeated. The newest 150 are kept, in `app/lessons.md`.
+- **Lessons:** when you correct Gizmo ("no, give it in Fahrenheit from now on"), or a tool fails and Gizmo works out a fix, it saves one short rule with `learn_lesson`, filed under a topic such as weather or coding.
+- **Kept, not dropped:** lessons live in `app/lessons/`, one file per topic, with a short `INDEX.md` (under 200 lines and 25 KB). Up to 150 lessons are kept, and when there are more, the ones with the worst record go first.
+- **Only what fits:** each message gets just the lessons that match it, at most 15 and 3,200 bytes, ranked by how well they match and how well they've worked. Small talk gets none.
+- **Scored by results:** if Gizmo used a lesson and your next message doesn't correct it on that subject, the lesson gets "helped". If you correct it on that subject, it gets "harmed".
+- **Consolidated:** every time Gizmo starts (or **Tidy up now** in Settings), near-duplicates merge, a lesson learned 3 times becomes a permanent rule in `RULES.md` that applies to every message, and a lesson harmed 3 times or more, and more than it helped, is retired.
 - **Skills:** after a task you might ask for again, Gizmo offers to save its steps as a skill with `save_skill`, which writes `app/skills/NAME/SKILL.md`. Next time Gizmo reads that skill before doing the task.
-- **You decide:** both show as approval cards in the conversation first. **Settings → What Gizmo has learned** lists every lesson to edit or delete, and skills can be deleted under **Settings → Skills**.
+- **You decide:** both show as approval cards in the conversation first. **Settings → What Gizmo has learned** shows every rule and lesson by topic, to edit, move or delete, and skills can be deleted under **Settings → Skills**.
 
 ## Backgrounds
 
