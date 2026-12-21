@@ -29,7 +29,9 @@ Not sure which Mac you have? Apple menu â†’ **About This Mac**: "Chip: Apple Mâ€
 
 ## Install
 
-The installer gets everything Gizmo needs, including [Ollama](https://ollama.com) if you don't have it yet. The first install downloads about 3 GB (Ollama, speech software, a voice and an AI model). Nothing needs admin rights, and Gizmo keeps its own private copy of Python in the `Gizmo` folder in your home folder.
+The installer gets everything Gizmo needs, including [Ollama](https://ollama.com) if you don't have it yet. The first install downloads about 3 GB (Ollama, speech software, a voice and an AI model). Nothing needs admin rights, and Gizmo keeps its own private copy of Python in the `Gizmo` folder in your home folder. On Windows, Ollama is installed with winget, Windows' own app installer.
+
+If your browser or Windows Defender says the zip has a virus, that is a false alarm: the zip holds only Gizmo's scripts and pictures, no programs. Installer scripts that download software can look like malware to antivirus tools. You can read every script in this repo, and you can [report the false alarm to Microsoft](https://www.microsoft.com/wdsi/filesubmission).
 
 ### Windows
 

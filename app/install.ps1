@@ -23,16 +23,14 @@ $ollama = (Get-Command ollama -ErrorAction SilentlyContinue).Source
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'  # where Ollama's own installer puts it
 if (-not $ollama -and (Test-Path $installed)) { $ollama = $installed }
 if (-not $ollama) {
-  Step 'Installing Ollama (about 1 GB, no admin needed)'
-  $setup = Join-Path $env:TEMP 'OllamaSetup.exe'
-  Invoke-WebRequest -UseBasicParsing -Uri 'https://ollama.com/download/OllamaSetup.exe' -OutFile $setup
-  $sig = Get-AuthenticodeSignature $setup
-  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Ollama|CN=Ollama') {
-    Remove-Item $setup
-    throw "Ollama's installer was not signed by Ollama, so it was not run. Install Ollama from https://ollama.com/download, then double-click Install Gizmo (Windows) again."
+  # Through winget, Windows' own installer: downloading an .exe and running it silently looks like malware to antivirus
+  $winget = (Get-Command winget -ErrorAction SilentlyContinue).Source
+  if (-not $winget) {
+    Start-Process 'https://ollama.com/download'
+    throw 'Install Ollama from the page that just opened, then double-click Install Gizmo (Windows) again.'
   }
-  Start-Process $setup -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
-  Remove-Item $setup -ErrorAction SilentlyContinue
+  Step 'Installing Ollama with winget (about 1 GB, no admin needed)'
+  & $winget install --id Ollama.Ollama --exact --accept-source-agreements --accept-package-agreements
   if (-not (Test-Path $installed)) { throw 'Ollama did not install. Install it from https://ollama.com/download, then double-click Install Gizmo (Windows) again.' }
   $ollama = $installed
 }
@@ -68,7 +66,7 @@ $ErrorActionPreference = 'Continue'  # Ollama's own warnings must not stop the i
 & $ollama list *> $null
 $down = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
-if ($down) { Start-Process $ollama -ArgumentList 'serve' -WindowStyle Hidden; Start-Sleep 5 }
+if ($down) { Start-Process $ollama -ArgumentList 'serve' -WindowStyle Minimized; Start-Sleep 5 }
 $models = (& $ollama list) | Select-Object -Skip 1 | Where-Object { $_.Trim() }
 if (-not $models) { Run $ollama @('pull', 'qwen3.5:4b') }
 
