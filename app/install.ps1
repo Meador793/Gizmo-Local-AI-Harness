@@ -38,11 +38,11 @@ if (-not $ollama) {
   $winget = (Get-Command winget -ErrorAction SilentlyContinue).Source
   if (-not $winget) {
     Start-Process 'https://ollama.com/download'
-    throw 'Install Ollama from the page that just opened, then double-click Install Gizmo (Windows) again.'
+    throw 'Install Ollama from the page that just opened, then run the install line in PowerShell again.'
   }
   Step 'Installing Ollama with winget (about 1 GB, no admin needed)'
   & $winget install --id Ollama.Ollama --exact --accept-source-agreements --accept-package-agreements
-  if (-not (Test-Path $installed)) { throw 'Ollama did not install. Install it from https://ollama.com/download, then double-click Install Gizmo (Windows) again.' }
+  if (-not (Test-Path $installed)) { throw 'Ollama did not install. Install it from https://ollama.com/download, then run the install line in PowerShell again.' }
   $ollama = $installed
 }
 
