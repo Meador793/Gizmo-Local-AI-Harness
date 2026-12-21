@@ -1,0 +1,252 @@
+"""Gizmo's core features, checked on a temporary copy of the app so your own settings and conversations are never touched.
+
+Run everything with:  python tests/run_tests.py
+"""
+import json
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+TESTS = REPO / "tests"
+SKIP = shutil.ignore_patterns("__pycache__", "memory.json", "saved", ".server.json", ".browser", "workspace",
+                              "mcp.json", "lessons", "lessons.md", "knowledge", "venv", "uv")
+APP = None
+
+
+def setUpModule():
+    global APP, skills, lessons, mcp_host
+    APP = Path(tempfile.mkdtemp(prefix="gizmo-test-")) / "app"
+    shutil.copytree(REPO / "app", APP, ignore=SKIP)
+    (APP / "settings.json").write_text(json.dumps({"name": "Gizmo", "model": "qwen3.5:4b"}))
+    sys.path.insert(0, str(APP))
+    import skills, lessons, mcp_host  # noqa: E401  (the copies, not the repo's)
+
+
+def tearDownModule():
+    shutil.rmtree(APP.parent, ignore_errors=True)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Engine(unittest.TestCase):
+    def test_engine_self_test(self):
+        """Commands (save, delete memory), wake word, weather, and the robot's roaming schedule."""
+        out = subprocess.run([sys.executable, "robot.py", "--selftest"], cwd=APP, capture_output=True, text=True,
+                             timeout=120)
+        self.assertIn("Self-test passed.", out.stdout, out.stdout + out.stderr)
+
+
+class Tools(unittest.TestCase):
+    def test_workspace_fence(self):
+        """Gizmo's file tools stay inside the workspace folder."""
+        self.assertTrue(str(skills._inside("site/index.html")).startswith(str(skills.WORKSPACE.resolve())))
+        for outside in ("../settings.json", "../../x", str(APP / "settings.json")):
+            with self.assertRaises(ValueError, msg=outside):
+                skills._inside(outside)
+
+    def test_tools_are_offered_only_when_needed(self):
+        tool = lambda server, name: (server, name, {"type": "function", "function": {"name": f"{server}__{name}"}})
+        mcp_host.TOOLS.update({"firecrawl__scrape": tool("firecrawl", "scrape"), "apify__call_actor": tool("apify", "call_actor")})
+        try:
+            names = lambda text: {getattr(t, "__name__", None) or t["function"]["name"] for t in skills.tools_for(text)}
+            self.assertEqual(names("hello there"), set())  # small talk: no tools, so replies start fast
+            self.assertIn("get_weather", names("what's the weather in Chicago?"))
+            self.assertIn("get_stocks", names("how are the stocks doing"))
+            web = names("scrape https://example.com and summarize it")
+            self.assertIn("firecrawl__scrape", web)
+            self.assertNotIn("apify__call_actor", web)
+            maps = names("scrape the google maps reviews for pizza places")
+            self.assertIn("apify__call_actor", maps)
+            self.assertNotIn("firecrawl__scrape", maps)
+        finally:
+            mcp_host.TOOLS.clear()
+
+    def test_risky_tools_ask_first(self):
+        """write_file waits for the user's OK; "Don't allow" writes nothing."""
+        self.assertTrue({"write_file", "run_command", "learn_lesson", "save_skill"} <= skills.ASK)
+        real_event, real_app = skills._event, skills.APP
+        skills.APP = True
+        choice = ["deny"]
+
+        def event(**fields):
+            if fields.get("state") == "ask":
+                skills._answers.put({"id": fields["id"], "choice": choice[0]})
+
+        skills._event = event
+        try:
+            denied = skills.run("write_file", {"path": "a.txt", "content": "x"})
+            self.assertIn("did not allow", denied)
+            self.assertFalse((skills.WORKSPACE / "a.txt").exists())
+            choice[0] = "once"
+            skills.run("write_file", {"path": "a.txt", "content": "x"})
+            self.assertEqual((skills.WORKSPACE / "a.txt").read_text(), "x")
+        finally:
+            skills._event, skills.APP = real_event, real_app
+
+    def test_web_results_ask_for_apa_citations(self):
+        i = next(n for n, f in enumerate(skills.TOOLS) if f.__name__ == "web_search")
+        real = skills.TOOLS[i]
+
+        def web_search(query):
+            return "Some result"
+
+        skills.TOOLS[i] = web_search
+        try:
+            self.assertIn("APA style", skills.run("web_search", {"query": "x"}))
+        finally:
+            skills.TOOLS[i] = real
+
+    def test_internet_traffic_is_encrypted_strictly(self):
+        self.assertGreaterEqual(skills.TLS.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(skills.TLS.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(skills.TLS.check_hostname)
+
+
+class MCP(unittest.TestCase):
+    def setUp(self):
+        self.settings = (APP / "settings.json").read_text()
+
+    def tearDown(self):
+        (APP / "settings.json").write_text(self.settings)
+        mcp_host.CONFIG.unlink(missing_ok=True)
+
+    def test_firecrawl_by_default_apify_with_a_token(self):
+        self.assertEqual(set(mcp_host.config()), {"firecrawl"})
+        (APP / "settings.json").write_text(json.dumps({"apify_token": "t"}))
+        servers = mcp_host.config()
+        self.assertEqual(servers["apify"]["headers"]["Authorization"], "Bearer t")
+        self.assertIn("firecrawl", servers)
+
+    def test_your_own_mcp_json_wins(self):
+        mcp_host.CONFIG.write_text(json.dumps({"mcpServers": {"firecrawl": {"url": "https://mine.example"}}}))
+        self.assertEqual(mcp_host.config()["firecrawl"]["url"], "https://mine.example")
+        mcp_host.CONFIG.write_text("{ not json")
+        self.assertIn("firecrawl", mcp_host.config())  # a broken file doesn't break Gizmo
+
+
+class Lessons(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(lessons.FOLDER, ignore_errors=True)
+
+    def test_fitting_lessons_only_and_capped(self):
+        lessons.learn("Use metric for recipes", "cooking")
+        for i in range(40):
+            lessons.learn(f"Weather tip number {i}: mention wind speed {i}", "weather")
+        prompt, used = lessons.for_message("what's the weather and wind this weekend?")
+        self.assertEqual(len(used), lessons.PER_MESSAGE)
+        self.assertLess(len(prompt.encode()), lessons.PER_MESSAGE_BYTES + 400)
+        self.assertNotIn("recipes", prompt)
+        self.assertEqual(lessons.for_message("hello there"), ("", []))
+        index = (lessons.FOLDER / "INDEX.md").read_text()
+        self.assertLessEqual(len(index.splitlines()), lessons.INDEX_LINES)
+
+    def test_promotion_retirement_and_150_cap(self):
+        for text in ("Call me Ben", "call me Ben", "Call me Ben."):
+            lessons.learn(text, "style")
+        self.assertIn("Call me Ben", lessons.for_message("hi")[0])  # a permanent rule now
+        lessons.learn("Use metric for recipes", "cooking")
+        _, used = lessons.for_message("give me the recipe for pie in grams")
+        self.assertEqual(used, [("cooking", "Use metric for recipes")])
+        for _ in range(4):
+            lessons.score(used, "no, that's wrong, recipes should use cups")
+        lessons.consolidate()
+        self.assertFalse(lessons.load().get("cooking"))  # retired
+        for i in range(200):
+            lessons.learn(f"Filler lesson {i} about topic {i % 7}", f"t{i % 7}")
+        kept = [x for t, v in lessons.load().items() if t != lessons.RULES for x in v]
+        self.assertEqual(len(kept), lessons.MAX_LESSONS)
+
+    def test_settings_page_round_trip(self):
+        lessons.from_text("## weather\n- Give temperatures in Fahrenheit\n\n## Permanent rules\n- Call me Ben")
+        self.assertTrue(lessons.as_text().startswith("## Permanent rules\n- Call me Ben"))
+        self.assertIn("Fahrenheit", (lessons.FOLDER / "weather.md").read_text())
+
+
+class Server(unittest.TestCase):
+    """The local web server: private to this computer, and it frees the AI model's memory when Gizmo closes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.log = APP / "ollama_posts.log"
+        ollama_port = free_port()
+        cls.ollama = subprocess.Popen([sys.executable, str(TESTS / "fake_ollama.py"), str(ollama_port), str(cls.log)])
+        env = dict(os.environ, GIZMO_NO_WINDOW="1", GIZMO_OLLAMA=f"http://127.0.0.1:{ollama_port}",
+                   GIZMO_ROBOT=f'"{sys.executable}" -u "{TESTS / "fake_robot.py"}"')
+        cls.server = subprocess.Popen([sys.executable, "server.py"], cwd=APP, env=env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if (APP / ".server.json").exists():
+                break
+            time.sleep(0.1)
+        info = json.loads((APP / ".server.json").read_text())
+        cls.base, cls.token = f"http://127.0.0.1:{info['port']}", info["token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        for p in (cls.server, cls.ollama):
+            p.kill()
+            p.wait()
+
+    def get(self, path, headers=None):
+        request = urllib.request.Request(self.base + path, headers=headers or {})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as error:
+            return error.code, b""
+
+    def test_only_this_app_can_use_it(self):
+        self.assertGreaterEqual(self.get("/api/state")[0], 400)  # no key
+        self.assertGreaterEqual(self.get("/api/state", {"X-Gizmo": "wrong"})[0], 400)
+        self.assertGreaterEqual(self.get("/api/state", {"X-Gizmo": self.token, "Host": "evil.example"})[0], 400)
+        status, body = self.get("/api/state", {"X-Gizmo": self.token})
+        self.assertEqual(status, 200)
+        self.assertIn("saved", json.loads(body))
+
+    def test_every_background_loads(self):
+        status, body = self.get("/bg/list.json")
+        scenes = json.loads(body)["names"]
+        self.assertEqual(len(scenes), 17)
+        self.assertIn("helicopter", scenes)  # the default
+        for name in scenes:
+            self.assertEqual(self.get(f"/bg/{name}.jpg")[0], 200, name)
+
+
+class Release(unittest.TestCase):
+    def test_public_settings_have_no_personal_details(self):
+        settings = json.loads((REPO / "app" / "settings.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(settings.get("city", ""), "")
+        for key in ("apify_token", "firecrawl_key", "always_allow", "pinned"):
+            self.assertFalse(settings.get(key), key)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("zip") and os.name != "nt", "needs bash and zip")
+    def test_windows_zip_has_no_installer(self):
+        """Defender flags a zip that double-clicks into a downloading script, so the installer stays out of it."""
+        work = Path(tempfile.mkdtemp())
+        try:
+            shutil.copytree(REPO, work / "r", ignore=shutil.ignore_patterns(".git", "dist", "downloads"))
+            subprocess.run(["bash", "build-release.sh"], cwd=work / "r", check=True, capture_output=True)
+            import zipfile
+            names = zipfile.ZipFile(work / "r" / "dist" / "Gizmo-Windows.zip").namelist()
+            self.assertFalse([n for n in names if n.endswith((".ps1", ".cmd", ".bat", ".exe", ".vbs"))])
+            self.assertIn("Gizmo/app/server.py", names)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,62 @@
+# Gizmo Desktop: project notes for AI helpers
+
+Read this first in a new chat. Update **Current status** at the end of every coding session.
+
+## Tech stack
+- **Python 3.13** (stdlib HTTP server, no web framework), run from a private `venv` made by [uv](https://docs.astral.sh/uv/).
+- **Ollama** runs the local AI model (default `qwen3.5:4b`) through the `ollama` Python client 0.6.5.
+- **Frontend:** plain HTML, CSS and JavaScript (`app/web/`), opened as an Edge/Chrome `--app` window. No build step.
+- **Speech:** faster-whisper (hearing), openWakeWord ("Hey Gizmo"), Piper (voice), sounddevice.
+- **Tools:** MCP Python SDK 2.4.0 (Firecrawl by default, Apify with a token, plus the user's `mcp.json`).
+- **Installers:** PowerShell one-liner on Windows (`app/install.ps1`), `install-mac.sh` on Mac. `build-release.sh` makes the zips in `downloads/`.
+- **Tests:** Python `unittest` and Playwright (Node.js), run on GitHub Actions for every push.
+
+## Folder structure
+```
+app/
+  server.py       local web server: API, live updates (SSE), starts robot.py, unloads the model on close
+  robot.py        the engine: conversation loop, Ollama calls, tool loop, listening and speaking
+  skills.py       Gizmo's tools: weather, stocks, web search/read, files in the workspace, approvals, citations
+  mcp_host.py     connects MCP servers (Firecrawl, Apify, mcp.json)
+  lessons.py      self-improvement: lessons by topic, scores, consolidation, permanent rules
+  web/            the window: index.html, gizmo.js, bg/ (17 backgrounds, helicopter is the default)
+  skills/         SKILL.md folders (icm-architect is bundled)
+  install.ps1     Windows installer, run as one PowerShell line (kept OUT of the zip: Defender flagged the zip)
+  install-mac.sh  Mac installer (wrapped by "Install Gizmo (Mac).command" in the Mac zips)
+  settings.json   public defaults: city must stay blank, no tokens
+tests/            run_tests.py (one command), test_gizmo.py, ui_test.mjs, fake_ollama.py, fake_robot.py
+downloads/        the release zips linked from the README
+build-release.sh  builds the three zips into dist/
+docs/gizmo.jpg    README screenshot
+```
+
+## Rules that must not break
+- The public repo never holds the owner's city, tokens or keys (`app/settings.json` city is `""`).
+- Risky tools (`write_file`, `run_command`, `learn_lesson`, `save_skill`, every MCP tool) ask before running.
+- File tools stay inside the workspace folder.
+- The Windows zip contains no installer script (.ps1/.cmd); Windows installs with the one-line command.
+- Closing the window quits Gizmo and unloads the model from Ollama.
+- Outbound traffic uses strict TLS (1.2 minimum, `skills.TLS`).
+- After changes: run the tests, rebuild the zips (`./build-release.sh`, copy `dist/*.zip` to `downloads/`), push.
+
+## How to test
+```
+python tests/run_tests.py
+```
+The screen test also needs, once, in the `tests` folder: `npm install` then `npx playwright install chromium`.
+If a test fails, paste its output into the chat.
+
+## Current status (2026-12-20)
+**Just finished**
+- Windows install changed to one PowerShell line; the zip no longer holds an installer (Windows Defender had flagged it as a Trojan). Ollama installs with winget.
+- Lessons: one file per topic with an index, at most 15 per message, helped/harmed scores, merging, retiring, promotion to permanent rules, 150 max.
+- Automated tests and GitHub Actions; this file.
+
+**Next up**
+- Confirm on a real Windows PC that the one-line installer runs without a Defender warning.
+- Report false alarms to Microsoft (microsoft.com/wdsi/filesubmission) after each release if Defender flags anything.
+- Code signing: free for open source via SignPath Foundation (Windows); Mac signing and notarization (Apple Developer account) are still open.
+- The robot repo (gizmo-the-robot) has an unpushed commit (encrypted brain link): add that repo to the Claude GitHub App, then push.
+
+## Related
+- Robot version: github.com/Meador793/gizmo-the-robot (Raspberry Pi 5 tank robot; its movement settings stay as they are unless the owner asks).

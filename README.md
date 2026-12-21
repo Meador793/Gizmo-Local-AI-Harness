@@ -156,6 +156,18 @@ Ollama ── runs the AI model on your computer
 - Text from web pages and files is given to the model as information, never as instructions.
 - Deleting from the app moves things to the Recycle Bin (Trash on a Mac).
 
+## Building with an AI helper
+
+[PROJECT.md](PROJECT.md) holds the tech stack, folder map, rules and current status, so a new AI chat can pick up where the last one stopped: point it at this repo and that file. Update its **Current status** at the end of each session. (Claude reads it automatically through `CLAUDE.md`; other agents through `AGENTS.md`.)
+
+Tests check the core features (commands, tools and approvals, the workspace fence, citations, encryption settings, MCP, lessons, the local server, the release zip, and the whole window in a real browser) so a new change can't quietly break an old one:
+
+```
+python tests/run_tests.py
+```
+
+GitHub runs them on every push; a red X on a commit means something broke. Paste the failing output into your AI chat.
+
 ## Run from source
 
 Needs Python 3.13 and [Ollama](https://ollama.com/download).

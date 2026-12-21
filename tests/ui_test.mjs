@@ -1,0 +1,123 @@
+// Clicks through Gizmo's window in a real browser. Started by run_tests.py, which sets up the app copy and stand-ins.
+import { chromium } from 'playwright';
+import fs from 'fs';
+const A = process.env.GIZMO_TEST_APP, LOG = process.env.GIZMO_TEST_LOG;
+const {port, token} = JSON.parse(fs.readFileSync(A + '/.server.json'));
+const b = await chromium.launch(); const p = await b.newPage({viewport: {width: 1336, height: 860}});
+const errors = []; p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
+await p.addInitScript(() => { localStorage.setItem('gizmo-side', 'open'); localStorage.setItem('gizmo-hist', 'open'); });
+await p.goto(`http://127.0.0.1:${port}/?t=${token}`);
+await p.waitForSelector('#model option[value="qwen3.5:4b"]', {state: 'attached'});
+if (await p.inputValue('#model') !== 'qwen3.5:4b') throw Error('quick model by default');
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 10000});
+// typing and a streamed reply
+await p.fill('#msg', 'hello'); await p.press('#msg', 'Enter');
+await p.waitForSelector('.msg.you:has-text("hello")');
+await p.waitForSelector('.msg.bot:has-text("Hi there!")');
+const midway = await p.textContent('.msg.bot:last-of-type');
+await p.waitForSelector(".msg.bot:has-text(\"I'm Gizmo.\")");
+console.log('streamed:', JSON.stringify(midway), '->', await p.textContent('.msg.bot:last-of-type'));
+// files: add, attach, chip
+await p.setInputFiles('#kfile', {name: 'wifi notes.txt', mimeType: 'text/plain', buffer: Buffer.from('guest wifi BlueFalcon77')});
+await p.waitForSelector('#klist li:has-text("wifi notes.txt")');
+await p.click('#klist button[aria-label="Attach wifi notes.txt to the conversation"]');
+await p.waitForSelector('#ctx .chip:has-text("wifi notes.txt")');
+// skills
+await p.setInputFiles('#skillfile', {name: 'SKILL.md', mimeType: 'text/markdown', buffer: Buffer.from('---\nname: Pirate Talk\ndescription: talk like a pirate\n---\nSay arr.')});
+await p.waitForSelector('#skilllist li:has-text("pirate-talk")');
+// last time's conversation was saved when Gizmo opened, and the window starts empty
+await p.waitForSelector('#savedlist .open:has-text("what did we say before")');
+if (fs.existsSync(A + '/memory.json') && JSON.parse(fs.readFileSync(A + '/memory.json')).some(m => m.content === 'what did we say before')) throw Error('old memory kept');
+// save, view, pin, unpin, delete
+await p.click('#savec');
+await p.waitForFunction(() => document.querySelectorAll('#savedlist .open').length === 2);
+await p.click('#savedlist .open:has-text("hello")');
+await p.waitForSelector('.note:has-text("Saved conversation")');
+await p.click('#savedlist li:has-text("hello") button:has-text("Pin")');
+await p.waitForSelector('#pinlist .open:has-text("hello")');
+if (!JSON.parse(fs.readFileSync(A + '/settings.json')).pinned?.length) throw Error('pin not stored');
+await p.click('#pinlist button:has-text("Unpin")');
+await p.waitForSelector('#pinlist li.none');
+await p.click('#savedlist li:has-text("hello") button:has-text("Pin")');
+await p.waitForSelector('#pinlist .open:has-text("hello")');
+await p.click('#pinlist button:has-text("Delete")');
+await p.waitForSelector('#pinlist li.none');
+if (JSON.parse(fs.readFileSync(A + '/settings.json')).pinned.length) throw Error('deleted pin kept');
+// New conversation saves this one and clears the window
+await p.fill('#msg', 'remember pizza'); await p.press('#msg', 'Enter');
+await p.waitForSelector(".msg.bot:has-text(\"I'm Gizmo.\")");
+await p.click('#fresh');
+await p.waitForFunction(() => !document.querySelector('.msg'));
+await p.waitForSelector('#savedlist .open:has-text("hello")');  // the chat began with hello
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 10000});
+// a setting change restarts Gizmo and keeps the page working
+await p.check('#speak');
+for (let i = 0; i < 50 && !JSON.parse(fs.readFileSync(A + '/settings.json')).speak; i++) await p.waitForTimeout(100);
+await p.waitForTimeout(500);
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 10000});
+const s = JSON.parse(fs.readFileSync(A + '/settings.json'));
+console.log('settings:', JSON.stringify(s));
+if (!s.speak || s.model !== 'qwen3.5:4b' || s.attached[0] !== 'wifi notes.txt') throw Error('settings');
+if (!fs.existsSync(A + '/skills/pirate-talk/SKILL.md') || !fs.existsSync(A + '/knowledge/wifi notes.txt')) throw Error('files');
+const log = await p.textContent('#log');
+if (!log.includes('Timing:') || !log.includes("attached now: ['wifi notes.txt']")) throw Error('log: ' + log);
+// every background loads, and the picker lists them all
+const scenes = await p.$$eval('#scene option', o => o.map(x => x.value));
+if (scenes.length !== 17 || scenes.includes('mountains')) throw Error('scenes: ' + scenes);
+for (const n of scenes) { const r = await p.request.get(`http://127.0.0.1:${port}/bg/${n}.jpg`); if (r.status() !== 200) throw Error('bg ' + n + ' ' + r.status()); }
+await p.selectOption('#scene', 'milky-way');
+await p.setViewportSize({width: 1920, height: 1080});
+await p.setViewportSize({width: 1336, height: 860});
+// the bundled skill is listed
+if (!(await p.$('#skilllist li:has-text("icm-architect")'))) throw Error('bundled skill missing');
+const posts = () => { try { return fs.readFileSync(LOG, 'utf8'); } catch { return ''; } };
+// switching models unloads the old one
+await p.selectOption('#model', 'qwen3.5:9b');
+for (let i = 0; i < 80 && !posts().includes('"model": "qwen3.5:4b", "keep_alive": 0'); i++) await p.waitForTimeout(100);
+if (!posts().includes('"model": "qwen3.5:4b", "keep_alive": 0')) throw Error('old model not unloaded: ' + posts());
+// tools: a card under the message, answered in the conversation
+await p.waitForTimeout(1500);  // let the restart from the model switch finish
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 15000});
+await p.fill('#msg', 'build me a page'); await p.press('#msg', 'Enter');
+await p.waitForSelector('.tool:has-text("write_file") button:has-text("Allow once")');
+if (await p.$('.msg[data-pending]')) throw Error('"…" left above the tool card');
+await p.click('.tool button:has-text("Always allow")');
+await p.waitForSelector('.tool:has-text("Done.")');
+await p.waitForSelector('.msg.bot:has-text("I built your page.")');
+const order = await p.$$eval('#chat > *', els => els.map(e => e.className));
+if (order.indexOf('tool') > order.lastIndexOf('msg bot')) throw Error('reply not below the tool card: ' + order);
+for (let i = 0; i < 30 && !(JSON.parse(fs.readFileSync(A + '/settings.json')).always_allow || []).includes('write_file'); i++) await p.waitForTimeout(100);
+if (!JSON.parse(fs.readFileSync(A + '/settings.json')).always_allow.includes('write_file')) throw Error('always not saved');
+// MCP servers in Settings
+await p.waitForSelector('#mcplist li:has-text("math")');
+await p.fill('#mcp', '{"mcpServers": [1]}'); await p.click('#mcpsave');
+await p.waitForFunction(() => document.querySelector('#status').textContent.includes("isn't valid"));
+await p.fill('#mcp', '{"mcpServers": {"math": {"command": "python", "args": ["adder.py"]}}}'); await p.click('#mcpsave');
+for (let i = 0; i < 30 && !fs.existsSync(A + '/mcp.json'); i++) await p.waitForTimeout(100);
+if (!fs.readFileSync(A + '/mcp.json', 'utf8').includes('adder.py')) throw Error('mcp.json not saved');
+await p.waitForSelector('#forget:not([hidden])');
+// the conversations panel folds away
+await p.click('#histBtn');
+if (await p.$eval('#history', e => getComputedStyle(e).display) !== 'none') throw Error('history still shown');
+await p.click('#sideBtn');
+const cols = await p.$eval('#main', e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
+if (cols !== 1) throw Error('conversation not alone: ' + cols);
+await p.click('#histBtn'); await p.click('#sideBtn');
+// the picture list is readable
+const optColors = await p.$eval('#scene option', o => [getComputedStyle(o).color, getComputedStyle(o).backgroundColor]);
+if (optColors[0] === optColors[1]) throw Error('picture list unreadable: ' + optColors);
+// what Gizmo learned, edited in Settings, by topic
+await p.fill('#lessons', '## weather\n- Give temperatures in Fahrenheit\n\n## Permanent rules\n- Call me Ben');
+await p.click('#lsave');
+for (let i = 0; i < 30 && !fs.existsSync(A + '/lessons/weather.md'); i++) await p.waitForTimeout(100);
+if (!fs.readFileSync(A + '/lessons/weather.md', 'utf8').startsWith('- Give temperatures in Fahrenheit <!-- seen 1')) throw Error('lessons not saved');
+if (!fs.readFileSync(A + '/lessons/RULES.md', 'utf8').startsWith('- Call me Ben')) throw Error('rules not saved');
+await p.click('#ltidy');
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Merged'));
+// quit
+await p.click('#quit');
+await p.waitForFunction(() => document.querySelector('#status').textContent.includes('quit'));
+for (let i = 0; i < 50 && !posts().includes('"model": "qwen3.5:9b", "keep_alive": 0'); i++) await p.waitForTimeout(100);
+if (!posts().includes('"model": "qwen3.5:9b", "keep_alive": 0')) throw Error('model not unloaded on quit: ' + posts());
+if (errors.filter(e => !/EventSource|ERR_CONNECTION|Failed to load resource/.test(e)).length) throw Error('page errors: ' + errors);
+console.log('SCREEN TEST PASSED'); await b.close();

@@ -16,3 +16,4 @@ app/mcp.json
 app/.browser/
 app/lessons.md
 app/lessons/
+tests/node_modules/

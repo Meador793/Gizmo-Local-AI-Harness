@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "Only for Gizmo's screen test: npm install, then npx playwright install chromium",
+  "devDependencies": { "playwright": "1.63.0" }
+}
