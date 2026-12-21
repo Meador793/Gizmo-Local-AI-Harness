@@ -21,7 +21,7 @@ Download the one for your computer:
 
 | Your computer | Download |
 |---|---|
-| Windows 10 or 11 (64-bit) | [Gizmo-Windows.zip](https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Windows.zip) |
+| Windows 10 or 11 (64-bit) | One line in PowerShell, below |
 | Mac with Apple Silicon (M1, M2, M3, M4…) | [Gizmo-Mac-Apple-Silicon.zip](https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Mac-Apple-Silicon.zip) |
 | Mac with an Intel chip | [Gizmo-Mac-Intel.zip](https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Mac-Intel.zip) |
 
@@ -31,12 +31,17 @@ Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M�
 
 The installer gets everything Gizmo needs, including [Ollama](https://ollama.com) if you don't have it yet. The first install downloads about 3 GB (Ollama, speech software, a voice and an AI model). Nothing needs admin rights, and Gizmo keeps its own private copy of Python in the `Gizmo` folder in your home folder. On Windows, Ollama is installed with winget, Windows' own app installer.
 
-If your browser or Windows Defender says the zip has a virus, that is a false alarm: the zip holds only Gizmo's scripts and pictures, no programs. Installer scripts that download software can look like malware to antivirus tools. You can read every script in this repo, and you can [report the false alarm to Microsoft](https://www.microsoft.com/wdsi/filesubmission).
+Windows installs with one line in PowerShell rather than a double-click file in a zip, because Windows Defender mistakes a zip that runs a downloading script for malware. The script is [app/install.ps1](app/install.ps1); you can read it first.
 
 ### Windows
 
-1. Unzip `Gizmo-Windows.zip` and double-click **Install Gizmo (Windows)**.
-2. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
+1. Open **PowerShell** (Start menu, type *PowerShell*).
+2. Paste this line and press Enter:
+
+   ```powershell
+   irm https://github.com/Meador793/gizmo-desktop/raw/main/app/install.ps1 | iex
+   ```
+
 3. When it finishes, a **Gizmo** icon is on your desktop and Gizmo opens.
 
 ### Mac

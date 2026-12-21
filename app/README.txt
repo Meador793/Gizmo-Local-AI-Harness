@@ -1,9 +1,9 @@
 GIZMO - your AI assistant for Windows and Mac
 
 INSTALL ON WINDOWS (once)
-1. Unzip, then double-click "Install Gizmo (Windows)".
-   If Windows says "Windows protected your PC", click "More info", then "Run anyway".
-2. It installs everything Gizmo needs, including Ollama if you don't have it.
+1. Open PowerShell (Start menu, type PowerShell), paste this line and press Enter:
+   irm https://github.com/Meador793/gizmo-desktop/raw/main/app/install.ps1 | iex
+2. It downloads Gizmo and installs everything Gizmo needs, including Ollama if you don't have it.
    The first time it downloads about 3 GB. A Gizmo icon appears on your desktop.
 
 INSTALL ON A MAC (once)

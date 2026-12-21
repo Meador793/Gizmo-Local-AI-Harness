@@ -15,12 +15,12 @@ pack() {  # pack <zip name> <installer file> [chip]
     printf '#!/bin/bash\n# Double-click to install Gizmo on this Mac.\nGIZMO_ARCH=%s bash "$(dirname "$0")/app/install-mac.sh" || true\necho\nread -n 1 -s -r -p "Press any key to close this window."\n' "$3" > "$dir/$2"
     chmod +x "$dir/$2" "$dir/app/install-mac.sh"
   else
-    rm "$dir/app/install-mac.sh" "$dir/app/gizmo.icns"
-    cp "$2" "$dir/"
+    # no installer in the Windows zip: a zip that double-clicks into a downloading script looks like malware to Defender
+    rm "$dir/app/install-mac.sh" "$dir/app/gizmo.icns" "$dir/app/install.ps1"
   fi
   (cd "dist/stage/$1" && zip -qrX "../../$1.zip" Gizmo)
 }
-pack Gizmo-Windows "Install Gizmo (Windows).cmd"
+pack Gizmo-Windows -
 pack Gizmo-Mac-Apple-Silicon "Install Gizmo (Mac).command" arm64
 pack Gizmo-Mac-Intel "Install Gizmo (Mac).command" x86_64
 rm -rf dist/stage

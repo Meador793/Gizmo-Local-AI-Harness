@@ -3,6 +3,17 @@ param([string]$Source)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $G = Join-Path $env:USERPROFILE 'Gizmo'
+# Run as one line in PowerShell (irm ... | iex), it fetches Gizmo itself. Keeping the installer out of the zip
+# keeps antivirus from mistaking the zip for malware.
+if (-not $Source) {
+  Write-Host 'Downloading Gizmo...' -ForegroundColor Cyan
+  $tmp = Join-Path $env:TEMP 'gizmo-download'
+  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force $tmp | Out-Null
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Windows.zip' -OutFile (Join-Path $tmp 'Gizmo.zip')
+  Expand-Archive (Join-Path $tmp 'Gizmo.zip') -DestinationPath $tmp -Force
+  $Source = Join-Path $tmp 'Gizmo\app'
+}
 function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
 function Run($exe, [string[]]$arguments) { & $exe @arguments; if ($LASTEXITCODE) { throw "$exe failed ($LASTEXITCODE)." } }
 
