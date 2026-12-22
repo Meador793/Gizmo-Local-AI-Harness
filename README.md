@@ -68,7 +68,9 @@ If replies are slow, open **Settings → Details and errors**. Each reply prints
 
 ## Tools, MCP servers and building
 
-**Workspace:** Gizmo builds things in a workspace folder (Settings → Tools and MCP servers; it's `Gizmo/app/workspace` unless you choose another). There it can list and read files freely, but it asks before it writes a file or runs a command. Ask something like "build me a one-page website about my dog" or "write a Python script that renames my photos by date".
+**Workspace:** Gizmo builds things in a workspace folder (Settings → Tools and MCP servers; it's `Gizmo/app/workspace` unless you choose another). There it can list and read files freely, but it asks before it writes or edits a file or runs a command. Ask something like "build me a one-page website about my dog" or "write a Python script that renames my photos by date".
+
+**Agent mode** (Settings → Agent mode, off by default) turns building requests into tasks Gizmo works through on its own, following the loop in [How to Build an Agent](https://ampcode.com/notes/how-to-build-an-agent): look at the files, change one thing with `edit_file` (exact text, one place at a time), run the code, read the result, fix and repeat, up to 50 steps, then say what it changed. It still asks before every change. It offers the file tools on every message, so replies start a little slower, and small models (4B) can wander or repeat themselves; a 9B or larger model with the 🔨 badge does much better. Leave it off for everyday chat.
 
 **Firecrawl (web scraping, on by default):** Gizmo connects to Firecrawl's hosted server (`https://mcp.firecrawl.dev/v2/mcp`) with no account or setup. It turns any page or PDF into clean text, and Gizmo uses it to read, scrape, crawl and research. Without a key it's free but rate-limited, with search, scrape and parse. Add a key from [firecrawl.dev](https://www.firecrawl.dev/app/api-keys) in **Settings → Tools and MCP servers → Firecrawl API key** for crawling, site maps and higher limits.
 

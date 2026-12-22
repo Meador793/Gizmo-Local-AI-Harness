@@ -97,6 +97,34 @@ class Tools(unittest.TestCase):
         finally:
             skills._event, skills.APP = real_event, real_app
 
+    def test_edit_file_changes_exactly_one_place(self):
+        """The agent's edit tool: exact text, one match only, no blind overwrites, and it asks first."""
+        self.assertIn("edit_file", skills.ASK)
+        f = skills.WORKSPACE / "page.html"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("<h1>Hi</h1><p>a</p><p>a</p>")
+        self.assertEqual(skills.edit_file("page.html", "<h1>Hi</h1>", "<h1>Hello</h1>"), "Edited page.html.")
+        with self.assertRaisesRegex(ValueError, "2 times"):
+            skills.edit_file("page.html", "<p>a</p>", "<p>b</p>")
+        with self.assertRaisesRegex(ValueError, "0 times"):
+            skills.edit_file("page.html", "missing", "x")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            skills.edit_file("page.html", "", "wipe")
+        self.assertEqual(f.read_text(), "<h1>Hello</h1><p>a</p><p>a</p>")
+        skills.edit_file("new/app.py", "", "print(1)")
+        self.assertEqual((skills.WORKSPACE / "new" / "app.py").read_text(), "print(1)")
+        with self.assertRaises(ValueError):
+            skills.edit_file("../settings.json", "", "x")
+
+    def test_agent_mode_offers_file_tools_on_every_message(self):
+        names = lambda text: {getattr(t, "__name__", "") for t in skills.tools_for(text)}
+        self.assertNotIn("edit_file", names("hello there"))
+        skills.SETTINGS["agent"] = True
+        try:
+            self.assertTrue({"list_files", "read_file", "edit_file", "write_file", "run_command"} <= names("hello there"))
+        finally:
+            skills.SETTINGS.pop("agent")
+
     def test_web_results_ask_for_apa_citations(self):
         i = next(n for n, f in enumerate(skills.TOOLS) if f.__name__ == "web_search")
         real = skills.TOOLS[i]
@@ -232,6 +260,8 @@ class Release(unittest.TestCase):
         self.assertEqual(settings.get("city", ""), "")
         for key in ("apify_token", "firecrawl_key", "always_allow", "pinned"):
             self.assertFalse(settings.get(key), key)
+        page = (REPO / "app" / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="city" placeholder="For example:', page)  # a sample city, never the owner's
 
     @unittest.skipUnless(shutil.which("bash") and shutil.which("zip") and os.name != "nt", "needs bash and zip")
     def test_windows_zip_has_no_installer(self):

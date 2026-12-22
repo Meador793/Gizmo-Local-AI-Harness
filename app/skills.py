@@ -503,6 +503,33 @@ def write_file(path: str, content: str) -> str:
     return f"Saved {path} ({len(content)} characters)."
 
 
+def edit_file(path: str, old_str: str, new_str: str) -> str:
+    """Change part of a text file in the workspace folder by replacing exact text. Use it for small changes instead of
+    rewriting the whole file. To create a new file, leave old_str empty. The user approves it first.
+
+    Args:
+        path: The file's path inside the workspace, such as "site/index.html".
+        old_str: The exact text to replace, copied from read_file, long enough to appear only once.
+        new_str: The text to put in its place.
+    """
+    target = _inside(path)
+    if old_str == new_str:
+        raise ValueError("old_str and new_str are the same, so there is nothing to change")
+    if not old_str:  # only for a new file: an empty old_str matches everywhere in an existing one
+        if target.exists():
+            raise ValueError(f"{path} already exists; give old_str to change part of it")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(new_str, encoding="utf-8")
+        return f"Created {path}."
+    text = target.read_text(encoding="utf-8")
+    found = text.count(old_str)
+    if found != 1:
+        raise ValueError(f"old_str appears {found} times in {path}; it must appear exactly once. "
+                         + ("Read the file again and copy the text exactly." if not found else "Include more lines around it."))
+    target.write_text(text.replace(old_str, new_str), encoding="utf-8")
+    return f"Edited {path}."
+
+
 def run_command(command: str) -> str:
     """Run a command in the workspace folder, such as "python app.py" or "npm install". The user approves it first.
 
@@ -547,7 +574,7 @@ def save_skill(name: str, description: str, instructions: str) -> str:
     return f"Saved the skill {slug}."
 
 
-ASK = {"write_file", "run_command", "learn_lesson", "save_skill"}  # tools that change this computer or Gizmo itself;
+ASK = {"write_file", "edit_file", "run_command", "learn_lesson", "save_skill"}  # tools that change this computer or Gizmo itself;
 # MCP tools always ask too
 _ids = iter(range(1, 10**9))
 
@@ -585,7 +612,7 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
           (r"\b(files?|notes?|documents?|pdfs?|pictures?|photos?|receipts?|look up|find)\b", ["search_knowledge"]),
           (r"\b(build|code|coding|program|script|apps?|website|html|css|python|javascript|project|folders?|workspace|"
            r"write|create|make|run|command|terminal|install|compile|debug|fix|edit|files?)\b",
-           ["list_files", "read_file", "write_file", "run_command"]),
+           ["list_files", "read_file", "edit_file", "write_file", "run_command"]),
           (r"\b(drive|forward|backward|turn|move)\b", ["drive"]),
           # a correction, or a task worth keeping: Gizmo may save what it learned
           (r"\b(no|wrong|incorrect|not what|don'?t|do not|never|always|remember|next time|instead|stop|mistake|"
@@ -596,6 +623,8 @@ def tools_for(text):
     """Only the tools a message is about: a small model given every tool calls them at random."""
     import mcp_host
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
+    if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
+        names |= {"list_files", "read_file", "edit_file", "write_file", "run_command"}
     if any(_words(text) & _words(f"{name} {desc}") for name, desc in skill_list()):
         names.add("use_skill")
     words = _words(text)
@@ -619,7 +648,7 @@ def tools_for(text):
 
 
 TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill,
-          list_files, read_file, write_file, run_command, learn_lesson, save_skill]
+          list_files, read_file, edit_file, write_file, run_command, learn_lesson, save_skill]
          + ([drive] if SETTINGS.get("car") else []))
 
 

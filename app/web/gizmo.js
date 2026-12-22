@@ -149,6 +149,7 @@ async function refresh(again) {
   $('forget').title = (s.always_allow || []).join(', ');
   $('speed').value = s.speech_speed || 1;
   $('think').checked = !!s.think;
+  $('agent').checked = !!s.agent;
   $('speak').checked = !!s.speak;
   $('listen').checked = s.listen !== false;
   $('nollama').hidden = st.models !== null;
@@ -157,10 +158,10 @@ async function refresh(again) {
   lists(st);
   if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
 }
-const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'speak', 'listen', 'city', 'workspace', 'apify', 'firecrawl'];
+const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'agent', 'speak', 'listen', 'city', 'workspace', 'apify', 'firecrawl'];
 async function saveSettings() {
   await api('settings', {input: $('mic').value || null, output: $('out').value || null, model: $('model').value,
-    speech_speed: +$('speed').value, think: $('think').checked, speak: $('speak').checked, listen: $('listen').checked,
+    speech_speed: +$('speed').value, think: $('think').checked, agent: $('agent').checked, speak: $('speak').checked, listen: $('listen').checked,
     city: $('city').value.trim(), workspace: $('workspace').value.trim(), apify_token: $('apify').value.trim(),
     firecrawl_key: $('firecrawl').value.trim()});
   say('Using your new settings…');

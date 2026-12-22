@@ -32,7 +32,7 @@ docs/gizmo.jpg    README screenshot
 
 ## Rules that must not break
 - The public repo never holds the owner's city, tokens or keys (`app/settings.json` city is `""`).
-- Risky tools (`write_file`, `run_command`, `learn_lesson`, `save_skill`, every MCP tool) ask before running.
+- Risky tools (`write_file`, `edit_file`, `run_command`, `learn_lesson`, `save_skill`, every MCP tool) ask before running.
 - File tools stay inside the workspace folder.
 - The Windows zip contains no installer script (.ps1/.cmd); Windows installs with the one-line command.
 - Closing the window quits Gizmo and unloads the model from Ollama.
@@ -46,8 +46,9 @@ python tests/run_tests.py
 The screen test also needs, once, in the `tests` folder: `npm install` then `npx playwright install chromium`.
 If a test fails, paste its output into the chat.
 
-## Current status (2026-12-20)
+## Current status (2026-12-22)
 **Just finished**
+- Optional Agent mode (Settings) following ampcode's "How to Build an Agent" loop, plus an `edit_file` tool (exact text, one match, asks first). Off by default; nothing else changed.
 - Windows install changed to one PowerShell line; the zip no longer holds an installer (Windows Defender had flagged it as a Trojan). Ollama installs with winget.
 - Lessons: one file per topic with an index, at most 15 per message, helped/harmed scores, merging, retiring, promotion to permanent rules, 150 max.
 - Automated tests and GitHub Actions; this file.

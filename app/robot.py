@@ -182,7 +182,7 @@ def main():
 
     threading.Thread(target=connect, daemon=True).start()
     system = SYSTEM + (f"\nYou can build things in the workspace folder ({skills.WORKSPACE}) with list_files, read_file, "
-                       "write_file and run_command, and use tools from the user's MCP servers. Work step by step, check "
+                       "edit_file (small changes), write_file (new or whole files) and run_command, and use tools from the user's MCP servers. Work step by step, check "
                        "your work, and keep going until it's done. The user approves each change. "
                        "To read, scrape or research web pages, use Firecrawl's tools; use Apify only for specific platforms such "
                        "as social media, maps or online stores. When you use anything from the web, Firecrawl or Apify, "
@@ -190,6 +190,12 @@ def main():
                        "corrects you, or something fails and you work out a fix, save one short lesson with learn_lesson "
                        "so you do better from now on. After a task you might be asked to do again, offer to save its "
                        "steps with save_skill.")
+    agent = bool(skills.SETTINGS.get("agent"))
+    if agent:  # the loop from "How to Build an Agent": act, look at the result, act again, until the task is done
+        system += ("\nAgent mode is on: treat each request as a task. Look before you change anything (list_files, "
+                   "read_file), make one change at a time with edit_file, run the code with run_command to check it, "
+                   "read any error and fix it, and keep going without waiting for the user until the task is done. "
+                   "Then say in a few lines what you changed.")
     if skill_names := skills.skill_list():
         system += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
                    + "\n".join(f"- {name}: {desc}" for name, desc in skill_names))
@@ -295,7 +301,8 @@ def main():
         messages = [{"role": "system", "content": prompt}, *history[-RECENT:],
                     {"role": "user", "content": text}]
         said = []
-        for _ in range(25):  # tool calls, then the answer: building something can take many steps
+        steps = 50 if agent else 25
+        for _ in range(steps):  # tool calls, then the answer: building something can take many steps
             calls, parts = [], []
 
             def write(out):  # runs beside the speaking, so text streams to the app while Gizmo talks
@@ -343,6 +350,9 @@ def main():
             for call in calls:
                 result = skills.run(call.function.name, call.function.arguments)
                 messages.append({"role": "tool", "tool_name": call.function.name, "content": result})
+        else:  # still working when the steps ran out: say so instead of stopping silently
+            say(f"I stopped after {steps} steps. Say keep going to continue.")
+            said.append(f"(Stopped after {steps} steps.)")
         if skills.APP:
             print("@@end", flush=True)
         if not said:
