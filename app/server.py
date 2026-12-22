@@ -45,13 +45,17 @@ def load_settings():
         return {}
 
 
+settings_lock = threading.Lock()
+
+
 def save_settings(patch):
-    s = load_settings()
-    s.update(patch)
-    tmp = SETTINGS.with_suffix(".tmp")
-    tmp.write_text(json.dumps(s, indent=2), encoding="utf-8")
-    tmp.replace(SETTINGS)  # in one step, so a crash can't leave half a file
-    return s
+    with settings_lock:  # two saves at once (say, a setting and "Always allow") must not undo each other
+        s = load_settings()
+        s.update(patch)
+        tmp = SETTINGS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(s, indent=2), encoding="utf-8")
+        tmp.replace(SETTINGS)  # in one step, so a crash can't leave half a file
+        return s
 
 
 def broadcast(line):

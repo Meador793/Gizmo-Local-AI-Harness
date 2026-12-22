@@ -109,7 +109,8 @@ if (optColors[0] === optColors[1]) throw Error('picture list unreadable: ' + opt
 // what Gizmo learned, edited in Settings, by topic
 await p.fill('#lessons', '## weather\n- Give temperatures in Fahrenheit\n\n## Permanent rules\n- Call me Ben');
 await p.click('#lsave');
-for (let i = 0; i < 30 && !fs.existsSync(A + '/lessons/weather.md'); i++) await p.waitForTimeout(100);
+const rules = () => { try { return fs.readFileSync(A + '/lessons/RULES.md', 'utf8'); } catch { return ''; } };
+for (let i = 0; i < 50 && !rules().startsWith('- Call me Ben'); i++) await p.waitForTimeout(100);
 if (!fs.readFileSync(A + '/lessons/weather.md', 'utf8').startsWith('- Give temperatures in Fahrenheit <!-- seen 1')) throw Error('lessons not saved');
 if (!fs.readFileSync(A + '/lessons/RULES.md', 'utf8').startsWith('- Call me Ben')) throw Error('rules not saved');
 await p.click('#ltidy');
