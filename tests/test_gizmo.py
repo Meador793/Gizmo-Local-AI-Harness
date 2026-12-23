@@ -198,6 +198,18 @@ class Lessons(unittest.TestCase):
         kept = [x for t, v in lessons.load().items() if t != lessons.RULES for x in v]
         self.assertEqual(len(kept), lessons.MAX_LESSONS)
 
+    def test_any_task_lessons_go_with_every_task(self):
+        """Harness²'s two scopes: lessons for every task, and lessons for one kind of task."""
+        for i in range(8):
+            lessons.learn(f"Check the result number {i} before saying a task is done", "any task")
+        lessons.learn("Use metric for recipes", "cooking")
+        prompt, used = lessons.for_message("build me a small website about my dog")
+        self.assertEqual(sum(t == lessons.ANY_TASK for t, _ in used), lessons.ANY_TASK_MAX)
+        self.assertNotIn("recipes", prompt)
+        _, used = lessons.for_message("convert this recipe for pie to metric please")
+        self.assertIn(("cooking", "Use metric for recipes"), used)
+        self.assertEqual(lessons.for_message("hello there"), ("", []))
+
     def test_settings_page_round_trip(self):
         lessons.from_text("## weather\n- Give temperatures in Fahrenheit\n\n## Permanent rules\n- Call me Ben")
         self.assertTrue(lessons.as_text().startswith("## Permanent rules\n- Call me Ben"))

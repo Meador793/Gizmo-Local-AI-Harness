@@ -15,6 +15,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FOLDER = HERE / "lessons"
 RULES = "RULES"
+ANY_TASK = "any-task"  # lessons that help with every task (Harness²'s "invariant" edits): the best few go with each task
+ANY_TASK_MAX = 5
 MAX_LESSONS = 150  # in all topics together; the worst-scoring go first
 PER_MESSAGE, PER_MESSAGE_BYTES = 15, 3200
 PROMOTE_AT = 3  # learned this many times: a permanent rule
@@ -156,6 +158,10 @@ def for_message(text):
             if overlap:
                 scored.append((overlap, x["helped"] - x["harmed"], n, t, x))
     scored.sort(key=lambda s: s[:3], reverse=True)
+    if found.get(ANY_TASK) and len(words) >= 3:  # a real request, best record first; small talk gets none
+        best = sorted(enumerate(found[ANY_TASK]), key=lambda nx: (nx[1]["helped"] - nx[1]["harmed"], nx[0]), reverse=True)
+        chosen = [x for _, x in best[:ANY_TASK_MAX]]
+        scored = [(99, 0, 0, ANY_TASK, x) for x in chosen] + [s for s in scored if s[4] not in chosen]
     used, size = [], 0
     for *_, t, x in scored:
         line = f"- {x['text']}"

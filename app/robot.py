@@ -300,7 +300,7 @@ def main():
         prompt, extra = request(text)
         messages = [{"role": "system", "content": prompt}, *history[-RECENT:],
                     {"role": "user", "content": text}]
-        said = []
+        said, worked = [], 0
         steps = 50 if agent else 25
         for _ in range(steps):  # tool calls, then the answer: building something can take many steps
             calls, parts = [], []
@@ -347,6 +347,7 @@ def main():
             if not calls:
                 break
             messages.append({"role": "assistant", "content": "".join(parts), "tool_calls": calls})
+            worked += 1
             for call in calls:
                 result = skills.run(call.function.name, call.function.arguments)
                 messages.append({"role": "tool", "tool_name": call.function.name, "content": result})
@@ -361,6 +362,24 @@ def main():
         history.extend([{"role": "user", "content": text},
                         {"role": "assistant", "content": " ".join(said)}])
         store(history)
+        if agent and worked >= 3:
+            reflect(messages + [{"role": "assistant", "content": " ".join(said)}])
+
+    def reflect(messages):
+        """After a long task, look back over the whole attempt for one lesson that would make the next one go better:
+        Harness²'s harnessing-level step. One extra call, only after agent tasks; the base instructions never change."""
+        ask = ("Look back over the task you just finished: the steps, the errors and how you fixed them. If one short "
+               "lesson would make the next similar task go better, save it with learn_lesson. Use the topic \"any task\" "
+               "if it would help with every task, otherwise a topic for this kind of task. If nothing new was learned, "
+               "reply NONE.")
+        try:
+            answer = brain.chat(model=MODEL, messages=messages + [{"role": "user", "content": ask}], keep_alive=KEEP,
+                                tools=[skills.learn_lesson], options={"num_ctx": context}, **no_think).message
+            for call in answer.tool_calls or []:
+                if call.function.name == "learn_lesson":
+                    print("Reflection:", skills.run("learn_lesson", call.function.arguments))
+        except Exception as error:
+            print("Reflection:", error)
 
     with mic or nullcontext():
         say(f"Ready. Say hey {NAME}." if listening else "Ready. Type a message below.")

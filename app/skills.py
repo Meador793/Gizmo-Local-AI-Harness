@@ -552,7 +552,8 @@ def learn_lesson(lesson: str, topic: str = "general") -> str:
 
     Args:
         lesson: One short rule in your own words, such as "Give temperatures in Fahrenheit".
-        topic: One or two words for what it's about, such as "weather" or "coding".
+        topic: One or two words for what it's about, such as "weather" or "coding", or "any task" for a lesson
+            that helps with every task.
     """
     import lessons
     return lessons.learn(lesson, topic)
