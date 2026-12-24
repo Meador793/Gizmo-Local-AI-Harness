@@ -15,5 +15,6 @@ app/workspace/
 app/mcp.json
 app/.browser/
 app/lessons.md
+app/pace.json
 app/lessons/
 tests/node_modules/

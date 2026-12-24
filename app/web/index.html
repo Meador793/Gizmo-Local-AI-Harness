@@ -43,15 +43,36 @@ main.closed{grid-template-columns:minmax(0,1fr) minmax(0,280px)}
 main.nohist{grid-template-columns:minmax(0,360px) minmax(0,1fr)}
 main.closed.nohist{grid-template-columns:minmax(0,1fr)}
 main.nohist #history{display:none}
-.given{align-self:flex-start;margin:0;width:min(760px,92%);background:#fff;color:#1c2b2b;border-radius:14px;overflow:hidden;text-shadow:none;flex:none}
+.msg h3,.doc h3{margin:12px 0 2px;font-size:1.12em;font-weight:700}.msg h3:first-child,.doc h3:first-child{margin-top:0}
+.item{display:flex;gap:8px}.item .mark{font-weight:700;flex:none;min-width:1em}
+.msg code,.doc code{font:.88em ui-monospace,Consolas,monospace;background:rgba(0,0,0,.35);border-radius:5px;padding:1px 5px}
+.msg pre,.doc pre{margin:6px 0;padding:10px 12px;background:rgba(0,0,0,.45);border-radius:10px;overflow:auto;white-space:pre-wrap;font:13px/1.5 ui-monospace,Consolas,monospace}
+.msg details{font-size:14px}.msg summary{cursor:pointer}
+.doc{padding:12px 14px;max-height:60vh;overflow:auto;font-size:16px;line-height:1.5;white-space:pre-wrap}
+.tablebox{overflow:auto;white-space:normal;margin:6px 0}
+.tablebox table{border-collapse:collapse;font-size:15px;background:rgba(0,0,0,.35);border-radius:8px}
+.tablebox th{background:#1d4ed8dd;text-align:left;font-weight:700}
+.tablebox th,.tablebox td{padding:6px 12px;border-bottom:1px solid rgba(255,255,255,.22)}
+.tablebox .num{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;border-radius:999px;padding:1px 10px;text-shadow:none}
+.reply{align-self:flex-start;width:min(420px,80%);font-size:13px;flex:none;transition:opacity .5s .3s}
+.reply.done{opacity:0}
+.reply .track{height:8px;border:1px solid rgba(255,255,255,.7);border-radius:999px;overflow:hidden;background:rgba(0,0,0,.35);margin-bottom:4px}
+.reply i{display:block;height:100%;width:0;background:var(--accent);border-radius:999px;transition:width .25s linear}
+@media (prefers-reduced-motion:reduce){.reply,.reply i{transition:none}}
+.given img.glass{filter:drop-shadow(0 0 2px rgba(0,0,0,.95))}
+.given{align-self:flex-start;margin:0;width:min(760px,92%);border:1px solid rgba(255,255,255,.55);border-radius:14px;overflow:hidden;flex:none}
 .given figcaption{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 8px 8px 14px;font-size:14px}
 .given b{flex:1;min-width:8em;font-weight:600;overflow-wrap:anywhere}
-.given button.quiet{min-height:40px;padding:4px 14px;font-size:14px;color:#0f3d3e;border-color:#0f3d3e}
-.given .view{border-top:1px solid #d5dedd}
+.given button.quiet{min-height:40px;padding:4px 14px;font-size:14px;color:#fff;border-color:rgba(255,255,255,.7);text-shadow:var(--glow)}
+.given .view{border-top:1px solid rgba(255,255,255,.35)}
+.given.drawn img{filter:drop-shadow(0 0 2px rgba(255,255,255,.75))}
 .given img{display:block;max-width:100%;max-height:60vh;margin:0 auto}
 .given iframe{display:block;width:100%;height:min(520px,60vh);border:0;background:#fff}
 .given pre{margin:0;padding:12px 14px;max-height:22em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Consolas,monospace}
 .given p{margin:0;padding:12px 14px;font-size:14px}
+.given.wide{width:100%}.given iframe.clear{background:transparent;color-scheme:dark;height:min(760px,78vh)}
+.given.stale b::after{content:' (not updating: the data can’t be read)';font-weight:400}
 .artist{position:fixed;left:-3000px;top:0;width:1200px;height:900px;border:0}
 .tool{align-self:flex-start;max-width:80%;border:1px solid rgba(255,255,255,.55);border-radius:12px;padding:8px 12px;font-size:15px}
 .tool b{font-weight:600}

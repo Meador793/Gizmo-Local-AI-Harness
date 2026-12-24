@@ -156,6 +156,38 @@ def handle(text, history, say, listen):
     return True
 
 
+class Pace:
+    """How long this model takes on this computer, learned from every reply, for the progress bar. Ollama can't say how
+    long a reply will be, so the bar is an estimate that gets better with use."""
+
+    def __init__(self, model, size, file):
+        self.model, self.file = model, file
+        try:
+            self.all = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.all = {}
+        # until it has been timed: seconds to load (about 0.5 GB a second), to the first word, with a picture; reply length
+        self.now = {"load": max(5, size / 0.5e9), "wait": 8, "picture": 40, "words": 120, "read": 0, **self.all.get(model, {})}
+
+    def learn(self, **seen):
+        for key, value in seen.items():  # recent replies count most
+            self.now[key] = round(self.now[key] * 0.6 + value * 0.4 if key in self.all.get(self.model, {}) else value, 2)
+            self.all.setdefault(self.model, {})[key] = self.now[key]
+        try:
+            self.file.write_text(json.dumps(self.all), encoding="utf-8")
+        except OSError:
+            pass  # only an estimate: never worth stopping a reply
+
+    def step(self, loading, pictures, new_text):
+        """Tell the app a new stretch of work begins: how many seconds to the first word, and how many words after it."""
+        wait = self.now["picture"] * pictures if pictures else self.now["wait"]
+        if self.now["read"]:  # a long message or tool result takes longer to read than usual
+            wait = max(wait, len(new_text) / 4 / self.now["read"])
+        if skills.APP:
+            print("@@step " + json.dumps({"load": self.now["load"] if loading else 0, "wait": wait,
+                                          "words": max(self.now["words"], 10)}), flush=True)
+
+
 def sentences(tokens):
     """Group streamed tokens into sentences so speech starts before the reply is finished."""
     buf = ""
@@ -194,6 +226,7 @@ def main():
     # fail now if Ollama is unreachable or the model is missing; older Ollama lists no abilities
     info = brain.show(MODEL)
     caps = set(info.capabilities or []) or {"tools", "thinking"}
+    size = 0
     if skills.SETTINGS.get("brain"):  # another computer's memory can't be measured from here
         trained = [v for k, v in (info.modelinfo or {}).items() if k.endswith(".context_length")]
         context = min([REMOTE_CONTEXT, *trained])
@@ -201,6 +234,14 @@ def main():
         size = next((m.size or 0 for m in brain.list().models if m.model == MODEL), 0)
         context = fitting_context(dict(info.modelinfo or {}), size, memory_bytes())
     print(f"Context: {context:,} tokens (as much as {MODEL} and this computer's memory allow, up to 1,000,000)")
+    pace = Pace(MODEL, size, MEMORY.with_name("pace.json"))
+
+    def loaded():
+        try:
+            return any(m.model == MODEL for m in brain.ps().models)
+        except Exception:
+            return True  # can't tell: don't promise a wait
+
     # Thinking is off unless turned on in the app: it makes a small model much slower to answer.
     no_think = {"think": bool(skills.SETTINGS.get("think"))} if "thinking" in caps else {}
 
@@ -230,9 +271,13 @@ def main():
         print(f"Reading {path.name} with {eyes}…" if eyes != MODEL else f"Reading {path.name}…")
         ask = ("Write out all the text in this picture exactly, then describe what it shows in detail: what is on the "
                "screen, what is highlighted or selected, and any errors or warnings.")
-        return patient.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
+        pace.step(False, 1, "")
+        started = time.monotonic()
+        text = patient.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
                             keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
                             **(no_think if eyes == MODEL else {})).message.content
+        pace.learn(picture=time.monotonic() - started)
+        return text
 
     skills.prepare_knowledge(describe, pictures=False)  # PDFs now; pictures only when sent with a message
 
@@ -254,9 +299,12 @@ def main():
                        "so you do better from now on. After a task you might be asked to do again, offer to save its "
                        "steps with save_skill."
                        "\nYou can answer with more than words. make_file shows the user a diagram or chart (Mermaid), a "
-                       "drawing (SVG), a working web page, a document or a table, right in the conversation; edit_picture "
-                       "gives back an edited copy of a picture. Files the user sends are copied to attached/: change the "
+                       "drawing (SVG), a working web page, a document or a table, right in the conversation; make_dashboard "
+                       "turns numbers into a live dashboard; edit_picture gives back an edited copy of a picture. Files the user sends are copied to attached/: change the "
                        "copy there, and the user gets the new version. You can't make photos.")
+    if skills.APP and not skills.SETTINGS.get("speak"):  # symbols would be read out loud
+        system += ("\nWhen an answer has parts to keep apart (steps, a comparison, an explanation), you may use short "
+                   "## headings, - bullets, **bold** and | tables |. The app gives each section and category its own color.")
     agent = bool(skills.SETTINGS.get("agent"))
     if agent:  # the loop from "How to Build an Agent": act, look at the result, act again, until the task is done
         system += ("\nAgent mode is on: treat each request as a task. Look before you change anything (list_files, "
@@ -305,7 +353,7 @@ def main():
         voice = PiperVoice.load(VOICE)
     # Speed 1.0 is about 155 words a minute, an easy pace to follow (Piper alone runs near 195); the app's slider changes it.
     speed = min(max(float(skills.SETTINGS.get("speech_speed", 1.0)), 0.5), 1.5)
-    pace = SynthesisConfig(length_scale=1.55 / speed, sentence_silence=0.25)
+    voice_pace = SynthesisConfig(length_scale=1.55 / speed, sentence_silence=0.25)
     mic = sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=FRAME) if listening else None
     history = load()
     skills.listen_to_app()
@@ -320,7 +368,7 @@ def main():
             return
         if mic:
             mic.stop()  # so the robot never hears itself
-        for chunk in voice.synthesize(text.replace("*", ""), syn_config=pace):
+        for chunk in voice.synthesize(text.replace("*", ""), syn_config=voice_pace):
             sd.play(np.frombuffer(chunk.audio_int16_bytes, np.int16), chunk.sample_rate)
             sd.wait()
         if mic:
@@ -403,14 +451,18 @@ def main():
         steps = 50 if agent else 25
         for _ in range(steps):  # tool calls, then the answer: building something can take many steps
             calls, parts = [], []
+            last = messages[-1]
+            seen = len(last.get("images", []))
+            pace.step(not loaded(), seen, last["content"])
 
             def write(out):  # runs beside the speaking, so text streams to the app while Gizmo talks
-                full, shown = "", ""
+                full, shown, first = "", "", 0
 
                 def send(visible):
-                    nonlocal shown
+                    nonlocal shown, first
                     new, shown = visible[len(shown):], visible
                     if new:
+                        first = first or time.monotonic()
                         parts.append(new)
                         if skills.APP:
                             print("@@tok " + json.dumps(new), flush=True)
@@ -424,6 +476,12 @@ def main():
                         # Some models write their thinking into the answer: keep it out, and hold back a tag still arriving.
                         send(re.sub(r"<[^>]{0,7}$", "", re.sub(r"<think>.*?(</think>|$)", "", full, flags=re.S)))
                     send(re.sub(r"<think>.*?(</think>|$)", "", full, flags=re.S))
+                    load = (getattr(chunk, "load_duration", 0) or 0) / 1e9
+                    waited = max((first or time.monotonic()) - started - load, 0.1)
+                    pace.learn(**({"picture": waited / seen} if seen else {"wait": waited}), **({"load": load} if load > 2 else {}),
+                               **({"words": len(shown) / 4} if shown and not calls else {}))
+                    if (getattr(chunk, "prompt_eval_count", 0) or 0) > 50 and getattr(chunk, "prompt_eval_duration", 0):
+                        pace.learn(read=chunk.prompt_eval_count / (chunk.prompt_eval_duration / 1e9))
                     if getattr(chunk, "eval_count", None):  # where the time went, for Details and errors
                         print(f"Timing: {time.monotonic() - started:.1f} s in all. Read {chunk.prompt_eval_count or 0} new tokens "
                               f"in {(chunk.prompt_eval_duration or 0) / 1e9:.1f} s, wrote {chunk.eval_count} at "

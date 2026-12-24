@@ -18,6 +18,7 @@ app/
   robot.py        the engine: conversation loop, Ollama calls, tool loop, listening and speaking
   skills.py       Gizmo's tools: weather, stocks, web search/read, files in the workspace, approvals, citations
   mcp_host.py     connects MCP servers (Firecrawl, Apify, mcp.json)
+  dash.py         live dashboards: reads their data (CSV, JSON, stocks)
   lessons.py      self-improvement: lessons by topic, scores, consolidation, permanent rules
   web/            the window: index.html, gizmo.js, bg/ (17 backgrounds, helicopter is the default)
   skills/         SKILL.md folders (icm-architect is bundled)
@@ -49,6 +50,9 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Live dashboards: `make_dashboard` writes a `.dash` spec; dash.py reads the data and stamps it; web/dashboard.html draws it in a sealed frame; gizmo.js polls `/api/dashboard` (5 s files, 60 s stocks).
+- Reply progress bar: `Pace` in robot.py learns timings per model (pace.json) and prints `@@step` before each model call; gizmo.js estimates from it.
+- Answers render headings, bullets, bold, code and tables (`rich()`, plain elements only, never HTML). One palette for diagrams and tags: `COLORS` in gizmo.js.
 - Answers can carry files: `make_file` (mmd, svg, html, md, txt, csv, json, ics, srt), `show_file`, `edit_picture` (Pillow). `hand_over()` prints `@@file {path,size}` before `@@end`; gizmo.js `fileCard` shows them. Fenced mermaid/svg/html in an answer counts too.
 - Files sent with a message are copied to workspace/attached; edits go to the copy.
 - Status line returns to Ready after every message, command or error, and a few seconds after any notice.

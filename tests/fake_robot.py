@@ -25,6 +25,7 @@ for line in sys.stdin:
         made = Path("workspace/made")
         made.mkdir(parents=True, exist_ok=True)
         files = {
+            "tasks.csv": 'Task,Owner,Status,Cost\n"Paint, wall",Ben,Done,$40\nWire,Ana,Overdue,$15\nTest,Ben,Done,$0\n',
             "plan.mmd": "flowchart LR\n  A[Wake up] --> B{Coffee?}\n  B -->|yes| C[Work]\n  B -->|no| D[Make coffee]\n  D --> C",
             "bad.mmd": "flowchart LR\n  A[[[ --> ",
             "drawing.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><circle cx="100" cy="50" r="40" fill="teal"/></svg>',
@@ -34,10 +35,20 @@ for line in sys.stdin:
 <b id=n>0</b><script>window.got={ref:document.referrer,base:document.baseURI,here:location.href,origin:origin};
 try{got.parent=parent.document.title}catch(e){got.parent='blocked'}
 try{got.store=String(localStorage.length)}catch(e){got.store='blocked'}
+const f=document.createElement('form');f.method='post';f.action=BASE+'/api/quit';document.body.append(f);f.submit();
 fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked');</script></body></html>""",
         }
         print("You:", msg["typed"], flush=True)
-        print("@@tok " + json.dumps("Here they are."), flush=True)
+        for t in ["Here they are.\n\n## Fast\n- **Bike** to", " work\n## Slow\n1. Walk <img src=x onerror=alert(1)>\n\n| Way | Speed |\n|---|---|\n| Bike | 15 |\n"]:
+            print("@@tok " + json.dumps(t), flush=True)
+        import random
+        dice = random.Random(1)
+        (made / "sales.csv").write_text("Date,Region,Product,Units,Sales\n" + "".join(
+            f"2026-{m:02}-{d:02},{r},{p},{(u := dice.randint(1, 20))},${u * c * (1 + m / 12):,.2f}\n" for m in range(1, 10)
+            for d in (3, 17) for r in ("East", "West", "South") for p, c in (("Tea", 4), ("Coffee", 9), ("Cake", 6), ("Juice", 5))))
+        files["Sales.dash"] = json.dumps({"title": "Sales", "data": "made/sales.csv", "charts": [
+            {"kind": "line", "how": "", "value": "Sales", "by": "Date", "per": "Region"}, {"kind": "bar", "how": "", "value": "Sales", "by": "Product"},
+            {"kind": "pie", "how": "", "value": "Units", "by": "Region"}, {"kind": "line", "how": "average", "value": "Units", "by": "Date"}]})
         base = "'http://127.0.0.1:%d'" % json.loads(Path(".server.json").read_text())["port"]
         for name, text in files.items():
             (made / name).write_text(text.replace("BASE", base))
@@ -53,6 +64,8 @@ fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked')
         print("You:", msg["typed"], flush=True)
         if msg.get("files"):
             print("Files:", json.dumps(msg["files"]), flush=True)
+        print("@@step " + json.dumps({"load": 0, "wait": 0.3, "words": 10}), flush=True)
+        time.sleep(0.3)
         for t in ["Hi ", "there! ", "I'm Gizmo."]:
             time.sleep(0.15); print("@@tok " + json.dumps(t), flush=True)
         print("Timing: 1.2 s in all. Read 40 new tokens in 0.4 s, wrote 6 at 9.0 a second.", flush=True)

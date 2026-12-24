@@ -562,8 +562,11 @@ def _free(target):
 
 def make_file(name: str, content: str) -> str:
     """Make a new file and show it to the user in the conversation. Use it for anything better seen than told:
-    a diagram or chart (name.mmd, in Mermaid), a drawing (name.svg), a web page, dashboard, game or small app
+    a diagram or chart (name.mmd, in Mermaid), a drawing (name.svg), a web page, game or small app
     (name.html, everything in one file, no internet), a document (name.md or name.txt), a table (name.csv).
+    Use color to show which things belong together. In a Mermaid flowchart, add a color to each box by its group, such as
+    A[Plan]:::blue --> B[Build]:::green; the colors are blue, green, orange, purple, red, teal, pink and gray. In a
+    drawing or page, give each group its own color, and leave a drawing's background empty.
 
     Args:
         name: The file's name with its ending, such as "plan.mmd" or "budget.csv".
@@ -582,6 +585,46 @@ def make_file(name: str, content: str) -> str:
     target = _free(_inside("made") / ((re.sub(r"[^\w -]+", "-", stem).strip("- ")[:60] or "file") + kind))
     target.write_text(content, encoding="utf-8")
     return f"Made {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+
+
+def make_dashboard(title: str, data: str, charts: str = "") -> str:
+    """Make a live dashboard and show it to the user: totals, charts, filters and a table that update when the data
+    changes. Use it to analyze or track numbers. You give the data and Gizmo draws it, so don't write any HTML.
+
+    Args:
+        title: The dashboard's title.
+        data: A CSV or JSON file in the workspace, such as "attached/sales.csv"; or the CSV text itself, starting with a
+            line of column names; or "stocks: AAPL, MSFT" for live stock prices.
+        charts: Optional. One chart a line, written like "bar: Sales by Region", "line: average Price by Date",
+            "line: Sales by Month per Product" or "pie: count by Status". Leave it empty and Gizmo picks good ones.
+    """
+    import dash
+    spec = {"title": " ".join(title.split())[:100] or "Dashboard"}
+    slug = re.sub(r"[^\w -]+", "-", spec["title"]).strip("- ")[:60] or "dashboard"
+    data = data.strip()
+    if live := re.fullmatch(r"stocks?\s*:?\s*([\w^.,\s-]*)", data, re.I):
+        spec["stocks"] = [s.upper() for s in re.split(r"[,\s]+", live[1]) if s][:6] or list(INDEXES)
+        spec["latest"] = {"value": "Price", "per": "Symbol", "change": "Change %"}
+        spec["charts"] = [{"kind": "line", "how": "average", "value": "Change %", "by": "Time", "per": "Symbol"}]
+        columns, rows = dash.stocks(spec["stocks"])
+    else:
+        if fenced := re.fullmatch(r"```\w*\n(.*?)\n?```", data, re.S):
+            data = fenced[1]
+        if "\n" in data:
+            columns, rows = dash.parse(data)
+            source = _free(_inside("made") / f"{slug}.csv")
+            source.write_text(data, encoding="utf-8")
+        else:
+            source = _inside(data)
+            if not source.is_file():
+                raise ValueError(f"there is no file {data}; use list_files to see what there is")
+            columns, rows = dash.parse(source.read_text(encoding="utf-8", errors="replace"), source.suffix.lower())
+        spec["data"] = source.relative_to(WORKSPACE.resolve()).as_posix()
+        spec["charts"] = [dash.chart(line, columns) for line in re.split(r"[\n;]+", charts) if line.strip()][:8]
+    target = _free(_inside("made") / f"{slug}.dash")
+    target.write_text(json.dumps(spec, indent=1), encoding="utf-8")
+    return (f"Made {_give(target)} from {len(rows)} rows with the columns {', '.join(columns)}. The user sees it under your "
+            f"answer. The first rows: {'; '.join(', '.join(r) for r in rows[:3])[:600]}")
 
 
 def show_file(path: str) -> str:
@@ -778,6 +821,8 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
           (r"\b(diagrams?|flow ?charts?|charts?|graphs?|plot|mind ?maps?|timelines?|org chart|draw|drawing|sketch|"
            r"illustrat\w*|image|picture|svg|icon|logo|tables?|csv|spreadsheet|documents?|report|page|dashboard|"
            r"artifacts?|mock ?up|game|quiz|calculator|visuali[sz]e|export|download|show me|give me)\b", ["make_file", "show_file"]),
+          (r"\b(dash ?boards?|analytics?|analy[sz]\w*|kpis?|metrics?|trends?|track\w*|compare|breakdown|stats|statistics)\b",
+           ["make_dashboard", "list_files"]),
           (r"\b(drive|forward|backward|turn|move)\b", ["drive"]),
           # a correction, or a task worth keeping: Gizmo may save what it learned
           (r"\b(no|wrong|incorrect|not what|don'?t|do not|never|always|remember|next time|instead|stop|mistake|"
@@ -795,6 +840,8 @@ def tools_for(text):
                           r"update|add|remove|delete|replace|clean|sort|format|rename|bigger|smaller|version|redo|instead)\b",
                           text, re.I):
         names |= {"read_file", "edit_file", "make_file", "show_file"}
+        if any(Path(n).suffix.lower() in (".dash", ".csv", ".json") for n in here):
+            names |= {"make_dashboard"}
     if any(Path(n).suffix.lower() in PICTURES for n in here) and re.search(
             r"\b(edit\w*|chang\w*|crop\w*|rotat\w*|turn|flip|mirror|resi[sz]e|bigger|smaller|larger|shrink|scale|bright\w*|"
             r"dark\w*|light\w*|contrast|gr[ae]y\w*|black and white|convert|png|jpe?g|webp|cut|trim|upside)\b", text, re.I):
@@ -822,7 +869,7 @@ def tools_for(text):
 
 
 TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill,
-          list_files, read_file, edit_file, write_file, make_file, show_file, edit_picture, run_command,
+          list_files, read_file, edit_file, write_file, make_file, make_dashboard, show_file, edit_picture, run_command,
           learn_lesson, save_skill]
          + ([drive] if SETTINGS.get("car") else []))
 

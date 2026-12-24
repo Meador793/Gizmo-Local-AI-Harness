@@ -306,12 +306,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"names": backgrounds()})
         if PHOTO.fullmatch(path[4:]) and path.startswith("/bg/") and (WEB / path[1:]).exists():
             return self.send(200, (WEB / path[1:]).read_bytes(), "image/jpeg")
+        if path == "/dashboard.html":  # the drawing part only; the window runs it sealed, with the data handed in
+            return self.send(200, (WEB / "dashboard.html").read_bytes(), "text/plain; charset=utf-8")
+        if path == "/api/dashboard":
+            import dash
+            f, root = self.workspace_file(query)
+            if not f or f.suffix != ".dash":
+                return self.send(404, {"error": "That dashboard isn't there any more."})
+            try:
+                return self.send(200, dash.load(f, root, query.get("since", [""])[0]))
+            except (ValueError, OSError) as error:
+                return self.send(409, {"error": str(error)[:300]})
         if path == "/mermaid.min.js":  # draws Gizmo's diagrams, kept here so it works offline
             return self.send(200, (WEB / "mermaid.min.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/file":  # a file Gizmo shows in the conversation: only from its workspace folder
-            root = Path(load_settings().get("workspace") or HERE / "workspace").expanduser().resolve()
-            f = (root / query.get("path", [""])[0]).resolve()
-            if root not in f.parents or not f.is_file():
+            f, _ = self.workspace_file(query)
+            if not f:
                 return self.send(404, {"error": "That file isn't there any more."})
             return self.send(200, f.read_bytes(), "application/octet-stream")  # never run as a page of Gizmo's own
         if path == "/api/ping":
@@ -324,6 +334,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/events":
             return self.events()
         self.send(404, {"error": "not found"})
+
+    def workspace_file(self, query):
+        """(the file asked for, the workspace folder), or None for the file when it isn't a file inside that folder."""
+        root = Path(load_settings().get("workspace") or HERE / "workspace").expanduser().resolve()
+        f = (root / query.get("path", [""])[0]).resolve()
+        return (f if root in f.parents and f.is_file() else None), root
 
     def events(self):
         self.send_response(200)

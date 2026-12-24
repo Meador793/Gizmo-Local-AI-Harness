@@ -1,0 +1,225 @@
+<meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Dashboard</title>
+<style>
+:root{color-scheme:dark;--ink:#f4f6f6;--soft:#c3cccc;--grid:rgba(255,255,255,.13);--axis:rgba(255,255,255,.35);--panel:rgba(18,24,26,.72)}
+*{box-sizing:border-box}
+body{margin:0;padding:14px;font:15px/1.45 system-ui,"Segoe UI",sans-serif;color:var(--ink);background:transparent}
+body.saved{background:#0f1c1f;max-width:1200px;margin:0 auto}
+h1{font-size:20px;margin:0}h2{font-size:14px;font-weight:600;margin:0;flex:1}
+header,.filters,.maker{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:12px}
+#when{color:var(--soft);font-size:13px;margin-left:auto}
+.card{background:var(--panel);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:12px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:10px}
+.tiles b{display:block;font-size:24px;line-height:1.2;overflow-wrap:anywhere}.tiles span{color:var(--soft);font-size:13px}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:10px;margin-bottom:10px}
+.head{display:flex;align-items:start;gap:8px;margin-bottom:8px}
+select,input,button{font:inherit;font-size:14px;min-height:36px;color:var(--ink);background:#1a2628;border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:4px 10px;max-width:100%}
+button{cursor:pointer}.x{min-height:28px;padding:0 9px;background:none;border-color:transparent;color:var(--soft)}
+label{font-size:13px;color:var(--soft);display:inline-flex;gap:6px;align-items:center}
+svg{display:block;width:100%}svg text{fill:var(--soft);font-size:12px}svg .val{fill:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;margin-top:8px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.pie{display:grid;grid-template-columns:minmax(110px,170px) 1fr;gap:14px;align-items:center}.pie .legend{flex-direction:column}
+.legend b{font-weight:600;margin-left:6px}
+.scroll{overflow:auto;max-height:360px}table{border-collapse:collapse;width:100%;font-size:14px}
+th{position:sticky;top:0;background:#1a2628;text-align:left;padding:0}th button{border:0;background:none;font-weight:600;width:100%;text-align:inherit}
+td{padding:6px 10px;border-top:1px solid var(--grid)}.num{text-align:right;font-variant-numeric:tabular-nums}
+#tip{position:fixed;pointer-events:none;background:#0b1214;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:6px 10px;font-size:13px;max-width:260px;z-index:9}
+.none{color:var(--soft);padding:16px 0}
+</style>
+<header><h1 id="title"></h1><span id="when" role="status"></span></header>
+<div class="filters" id="filters"></div>
+<div class="tiles" id="tiles"></div>
+<div class="charts" id="charts"></div>
+<form class="maker card" id="maker"></form>
+<div class="card"><div class="head"><h2 id="count"></h2></div><div class="scroll"><table id="table"></table></div></div>
+<div id="tip" hidden></div>
+<script>
+const $ = id => document.getElementById(id), HUES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'], REST = '#8b9797';
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const svg = (tag, at, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); if (text !== undefined) e.textContent = text; return e; };
+let D = null, types = {}, rows = [], shown = [], charts = [], filters = {}, find = '', order = null, colors = {};
+
+// ---------- reading the data ----------
+const number = s => { const t = s.trim(), m = /^\(?[-+]?[$€£]?\s?-?[\d,]*\.?\d+\s?%?\)?$/.test(t); if (!m) return NaN; const n = parseFloat(t.replace(/[^\d.-]/g, '')); return /^\(/.test(t) ? -n : n; };
+const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+function day(s) {  // a date as a time, or NaN
+  s = s.trim();
+  let m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?(?:[T ](\d{1,2}):(\d{2}))?/))) return +new Date(+m[1], m[2] - 1, +(m[3] || 1), +(m[4] || 0), +(m[5] || 0));
+  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/))) { const y = +m[3] + (m[3].length < 3 ? 2000 : 0), us = +m[1] <= 12; return +new Date(y, (us ? m[1] : m[2]) - 1, +(us ? m[2] : m[1])); }
+  if (/^[a-z]{3,9}\.? \d{1,2},? \d{4}$/i.test(s) || /^\d{1,2} [a-z]{3,9} \d{4}$/i.test(s)) return Date.parse(s);
+  if ((m = s.match(/^([a-z]{3})[a-z]*\.?(?: (\d{4}))?$/i)) && MONTHS.includes(m[1].toLowerCase())) return +new Date(+(m[2] || 2000), MONTHS.indexOf(m[1].toLowerCase()), 1);
+  return NaN;
+}
+function typeOf(c, i) {
+  const v = D.rows.map(r => r[i]).filter(x => x.trim());
+  if (!v.length) return 'text';
+  const most = f => v.filter(x => !isNaN(f(x))).length >= v.length * .9;
+  if (most(day)) return 'date';
+  if (most(number)) return /^(id|.* id|year|zip|zip code|phone|number|no\.?)$/i.test(c) ? 'text' : 'number';
+  const kinds = new Set(v).size;
+  return kinds <= 30 && kinds < v.length * .8 || kinds <= 8 ? 'group' : 'text';
+}
+const cols = t => D.columns.filter(c => t.split(' ').includes(types[c]));
+const AVERAGE = /price|rate|percent|%|avg|average|mean|temp|age$|score|rating|ratio|margin/i;
+const how = c => c.how || (!c.value ? 'count' : types[c.value] !== 'number' ? 'count' : AVERAGE.test(c.value) ? 'average' : 'sum');
+const fmt = (n, short) => n === undefined || isNaN(n) ? '–' : new Intl.NumberFormat(undefined, short ? {notation: 'compact', maximumFractionDigits: 1} : {maximumFractionDigits: Math.abs(n) < 100 ? 2 : 0}).format(n);
+const unit = c => { const s = c && D.rows.find(r => r[D.columns.indexOf(c)])?.[D.columns.indexOf(c)] || ''; return [(s.match(/[$€£]/) || [''])[0], /%/.test(s + c) ? '%' : '']; };
+const show = (n, c, short) => { const [a, b] = c && types[c] === 'number' ? unit(c) : ['', '']; return (n < 0 && a ? '-' : '') + a + fmt(a ? Math.abs(n) : n, short) + b; };
+function total(list, c) {
+  const h = how(c);
+  if (h === 'count') return list.length;
+  const v = list.map(r => r.n[c.value]).filter(x => !isNaN(x));
+  return v.length ? v.reduce((a, b) => a + b, 0) / (h === 'average' ? v.length : 1) : NaN;
+}
+const name = c => ({count: 'Count', average: 'Average ' + c.value, sum: c.value})[how(c)] + ' by ' + c.by + (c.per ? ' per ' + c.per : '');
+function hue(col, value) {  // a color belongs to a value for good: filtering never repaints the others
+  if (!colors[col]) {
+    const n = {}; for (const r of rows) n[r.t[col]] = (n[r.t[col]] || 0) + 1;
+    colors[col] = Object.keys(n).sort((a, b) => n[b] - n[a] || (a < b ? -1 : 1));
+  }
+  const i = colors[col].indexOf(value);
+  return i >= 0 && i < HUES.length ? HUES[i] : REST;
+}
+function choose() {  // charts for data nobody described
+  const n = cols('number'), g = cols('group'), d = cols('date')[0], out = [];
+  if (d) out.push({kind: 'line', value: n[0] || '', by: d});
+  if (g[0]) out.push({kind: 'bar', value: n[0] || '', by: g[0]});
+  if (g[1]) out.push({kind: new Set(rows.map(r => r.t[g[1]])).size <= 6 ? 'pie' : 'bar', value: '', how: 'count', by: g[1]});
+  if (n[1] && (d || g[0])) out.push(d ? {kind: 'line', value: n[1], by: d} : {kind: 'bar', value: n[1], by: g[0]});
+  if (!out.length && n[0]) out.push({kind: 'bar', value: n[0], by: D.columns.find(c => c !== n[0]) || n[0]});
+  return out;
+}
+
+// ---------- drawing ----------
+const tip = $('tip');
+function hint(e, text) {
+  tip.hidden = false; tip.textContent = text;
+  const b = tip.getBoundingClientRect();
+  tip.style.left = Math.min(Math.max(4, e.clientX + 12), innerWidth - b.width - 4) + 'px';
+  tip.style.top = (e.clientY - b.height - 10 < 0 ? e.clientY + 16 : e.clientY - b.height - 10) + 'px';
+}
+const hush = () => { tip.hidden = true; };
+const grouped = (list, col) => { const m = new Map(); for (const r of list) { const k = r.t[col] || '(empty)'; m.has(k) ? m.get(k).push(r) : m.set(k, [r]); } return m; };
+function ticks(lo, hi) { const raw = (hi - lo || 1) / 4, p = 10 ** Math.floor(Math.log10(raw)), s = [1, 2, 2.5, 5, 10].map(x => x * p).find(x => x >= raw), out = []; for (let v = Math.floor(lo / s) * s; v < hi + s * .999; v += s) out.push(+v.toPrecision(12)); return out; }
+function bars(box, c) {
+  let all = [...grouped(shown, c.by)].map(([k, list]) => ({k, v: total(list, c), list})).filter(x => !isNaN(x.v)).sort((a, b) => b.v - a.v);
+  if (all.length > 9) { const rest = all.slice(8).flatMap(x => x.list); all = [...all.slice(0, 8), {k: `Other (${all.length - 8})`, v: total(rest, c), rest: true}]; }
+  const w = box.clientWidth, row = 30, left = Math.min(130, w * .34), lo = Math.min(0, ...all.map(x => x.v)), hi = Math.max(0, ...all.map(x => x.v)), room = w - left - 66;
+  const x = v => left + (v - lo) / (hi - lo || 1) * room, s = svg('svg', {viewBox: `0 0 ${w} ${all.length * row}`, height: all.length * row, role: 'img', 'aria-label': name(c)});
+  all.forEach(({k, v, rest}, i) => {
+    const y = i * row, a = Math.min(x(0), x(v)), len = Math.max(Math.abs(x(v) - x(0)), 1.5), g = svg('g', {});
+    const label = k.length > left / 7.2 ? k.slice(0, Math.floor(left / 7.2) - 1) + '…' : k, r = Math.min(4, len);
+    const bar = v < 0 ? svg('rect', {x: a, y: y + 6, width: len, height: 18, rx: 3}) : svg('path', {d: `M${a} ${y + 6}h${len - r}q${r} 0 ${r} ${r}v${18 - 2 * r}q0 ${r} ${-r} ${r}h${r - len}z`});
+    bar.setAttribute('fill', rest ? REST : HUES[0]);
+    g.append(svg('rect', {x: 0, y, width: w, height: row, fill: 'transparent'}), svg('text', {x: left - 8, y: y + 19, 'text-anchor': 'end'}, label), bar, svg('text', {class: 'val', x: Math.max(x(v), x(0)) + 6, y: y + 19}, show(v, c.value, true)));
+    g.onpointermove = e => hint(e, `${k}: ${show(v, c.value)}`); g.onpointerleave = hush;
+    s.append(g);
+  });
+  s.append(svg('line', {x1: x(0), x2: x(0), y1: 0, y2: all.length * row, stroke: 'var(--axis)'}));
+  box.append(s);
+}
+function pie(box, c) {
+  let all = [...grouped(shown, c.by)].map(([k, list]) => ({k, v: total(list, c)})).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  if (how(c) === 'average' || all.length < 2) return bars(box, c);  // shares of an average, or of one thing, mean nothing
+  if (all.length > 6) all = [...all.slice(0, 5), {k: `Other (${all.length - 5})`, v: all.slice(5).reduce((a, x) => a + x.v, 0), rest: true}];
+  const sum = all.reduce((a, x) => a + x.v, 0), s = svg('svg', {viewBox: '0 0 200 200', role: 'img', 'aria-label': name(c)}), legend = el('div', {className: 'legend'});
+  let at = -Math.PI / 2;
+  for (const {k, v, rest} of all) {
+    const turn = v / sum * Math.PI * 2, gap = Math.min(.025, turn / 4), [a, b] = [at + gap / 2, at + turn - gap / 2], p = (r, t) => `${100 + r * Math.cos(t)} ${100 + r * Math.sin(t)}`, big = b - a > Math.PI ? 1 : 0;
+    const share = Math.round(v / sum * 100) + '%', color = rest ? REST : hue(c.by, k), arc = svg('path', {fill: color, d: `M${p(94, a)}A94 94 0 ${big} 1 ${p(94, b)}L${p(58, b)}A58 58 0 ${big} 0 ${p(58, a)}Z`});
+    arc.onpointermove = e => hint(e, `${k}: ${show(v, c.value)} (${share})`); arc.onpointerleave = hush;
+    s.append(arc); at += turn;
+    const mark = el('i'); mark.style.background = color; legend.append(el('span', {}, mark, k, el('b', {textContent: share})));
+  }
+  s.append(svg('text', {class: 'val', x: 100, y: 107, 'text-anchor': 'middle', style: 'font-size:22px;font-weight:600'}, show(sum, c.value, true)));
+  box.append(el('div', {className: 'pie'}, s, legend));
+}
+function lines(box, c) {
+  if (types[c.by] !== 'date') return bars(box, c);
+  const dated = shown.filter(r => !isNaN(r.d[c.by]));
+  if (!dated.length) return box.append(el('p', {className: 'none', textContent: 'No dates to show.'}));
+  const all = dated.map(r => r.d[c.by]), days = (Math.max(...all) - Math.min(...all)) / 864e5, timed = days < 3;
+  const spot = t => { const x = new Date(t); return timed ? t : days > 200 ? +new Date(x.getFullYear(), x.getMonth(), 1) : +new Date(x.getFullYear(), x.getMonth(), x.getDate()); };
+  let groups = c.per ? [...grouped(dated, c.per)].sort((a, b) => b[1].length - a[1].length).slice(0, 6) : [['', dated]];
+  const series = groups.map(([k, list]) => { const m = new Map(); for (const r of list) { const t = spot(r.d[c.by]); m.has(t) ? m.get(t).push(r) : m.set(t, [r]); }
+    return {k, color: k ? hue(c.per, k) : HUES[0], pts: [...m].map(([t, l]) => [t, total(l, c)]).filter(p => !isNaN(p[1])).sort((a, b) => a[0] - b[0])}; }).filter(s => s.pts.length);
+  if (!series.length) return box.append(el('p', {className: 'none', textContent: 'No numbers to show.'}));
+  const v = series.flatMap(s => s.pts.map(p => p[1])), low = Math.min(...v), high = Math.max(...v), near = how(c) === 'average' && low > 0 && (high - low) < high * .5;
+  const ys = ticks(near ? low : Math.min(0, low), high), w = box.clientWidth, h = 210, left = 52, foot = 24, ts = [...new Set(series.flatMap(s => s.pts.map(p => p[0])))].sort((a, b) => a - b);
+  const x = t => left + (t - ts[0]) / (ts[ts.length - 1] - ts[0] || 1) * (w - left - 14), y = n => 8 + (1 - (n - ys[0]) / (ys[ys.length - 1] - ys[0])) * (h - foot - 8);
+  const when = t => new Date(t).toLocaleString(undefined, timed ? {hour: 'numeric', minute: '2-digit'} : days > 200 ? {month: 'short', year: 'numeric'} : {month: 'short', day: 'numeric'});
+  const s = svg('svg', {viewBox: `0 0 ${w} ${h}`, height: h, role: 'img', 'aria-label': name(c)});
+  for (const n of ys) s.append(svg('line', {x1: left, x2: w - 14, y1: y(n), y2: y(n), stroke: n === 0 ? 'var(--axis)' : 'var(--grid)'}), svg('text', {x: left - 8, y: y(n) + 4, 'text-anchor': 'end'}, show(n, c.value, true)));
+  const fits = Math.max(1, Math.min(ts.length, Math.floor((w - left) / 85)));
+  for (let i = 0; i < fits; i++) { const t = ts[fits === 1 ? 0 : Math.round(i * (ts.length - 1) / (fits - 1))]; s.append(svg('text', {x: x(t), y: h - 6, 'text-anchor': fits === 1 ? 'start' : i === 0 ? 'start' : i === fits - 1 ? 'end' : 'middle'}, when(t))); }
+  for (const {pts, color} of series) {
+    s.append(svg('path', {fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', d: 'M' + pts.map(p => `${x(p[0])} ${y(p[1])}`).join('L')}));
+    if (pts.length === 1) s.append(svg('circle', {cx: x(pts[0][0]), cy: y(pts[0][1]), r: 4, fill: color}));
+  }
+  const cross = svg('line', {y1: 8, y2: h - foot, stroke: 'var(--soft)', visibility: 'hidden'}), pad = svg('rect', {x: left, y: 0, width: w - left, height: h, fill: 'transparent'});
+  pad.onpointermove = e => { const px = (e.clientX - s.getBoundingClientRect().left) / s.getBoundingClientRect().width * w, t = ts.reduce((a, b) => Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a);
+    cross.setAttribute('x1', x(t)); cross.setAttribute('x2', x(t)); cross.setAttribute('visibility', 'visible');
+    hint(e, when(t) + ' · ' + series.map(q => { const p = q.pts.find(p => p[0] === t); return p && (q.k ? q.k + ' ' : '') + show(p[1], c.value); }).filter(Boolean).join(' · ')); };
+  pad.onpointerleave = () => { hush(); cross.setAttribute('visibility', 'hidden'); };
+  s.append(cross, pad); box.append(s);
+  if (series.length > 1) box.append(el('div', {className: 'legend'}, ...series.map(q => { const m = el('i'); m.style.background = q.color; return el('span', {}, m, q.k, el('b', {textContent: show(q.pts[q.pts.length - 1][1], c.value)})); })));
+}
+
+// ---------- the page ----------
+function draw() {
+  const needle = find.toLowerCase();
+  shown = rows.filter(r => Object.entries(filters).every(([c, v]) => !v || r.t[c] === v) && (!needle || D.columns.some(c => r.t[c].toLowerCase().includes(needle))));
+  $('tiles').replaceChildren(...(D.latest ? [...grouped(shown, D.latest.per)].map(([k, list]) => { const r = list[list.length - 1], ch = r.n[D.latest.change];
+      return el('div', {className: 'card'}, el('span', {textContent: k}), el('b', {textContent: fmt(r.n[D.latest.value])}), el('span', {textContent: `${ch >= 0 ? '▲ up' : '▼ down'} ${fmt(Math.abs(ch))}% today`})); })
+    : [el('div', {className: 'card'}, el('span', {textContent: 'Rows'}), el('b', {textContent: fmt(shown.length)})),
+       ...cols('number').slice(0, 4).map(value => { const c = {value}; return el('div', {className: 'card'}, el('span', {textContent: (how(c) === 'average' ? 'Average ' : 'Total ') + value}), el('b', {textContent: show(total(shown, c), value, Math.abs(total(shown, c)) >= 1e5)})); })]));
+  $('charts').replaceChildren();
+  const boxes = charts.map(c => {
+    const box = el('div'), x = el('button', {className: 'x', type: 'button', textContent: '×', title: 'Remove this chart'});
+    x.setAttribute('aria-label', 'Remove ' + name(c));
+    x.onclick = () => { charts = charts.filter(o => o !== c); draw(); };
+    $('charts').append(el('section', {className: 'card'}, el('div', {className: 'head'}, el('h2', {textContent: name(c)}), x), box));
+    return box;
+  });
+  charts.forEach((c, i) => {  // only once every card is in place: a chart is drawn to its card's final width
+    const box = boxes[i];
+    shown.length ? {bar: bars, pie, line: lines}[c.kind](box, c) : box.append(el('p', {className: 'none', textContent: 'Nothing matches those filters.'}));
+  });
+  const sorted = order ? [...shown].sort((a, b) => { const c = order.c, k = types[c] === 'number' ? 'n' : types[c] === 'date' ? 'd' : 't', p = a[k][c], q = b[k][c]; return (p < q ? -1 : p > q ? 1 : 0) * order.dir; }) : shown;
+  $('count').textContent = `${fmt(shown.length)} of ${fmt(D.total)} rows` + (sorted.length > 200 ? ', first 200 listed' : '') + (D.total > rows.length ? `. Charts use the first ${fmt(rows.length)}.` : '');
+  $('table').replaceChildren(el('thead', {}, el('tr', {}, ...D.columns.map(c => { const b = el('button', {type: 'button', textContent: c + (order?.c === c ? order.dir > 0 ? ' ▲' : ' ▼' : '')});
+      b.onclick = () => { order = {c, dir: order?.c === c ? -order.dir : types[c] === 'number' ? -1 : 1}; draw(); };
+      const th = el('th', {className: types[c] === 'number' ? 'num' : ''}, b); th.setAttribute('aria-sort', order?.c === c ? order.dir > 0 ? 'ascending' : 'descending' : 'none'); return th; }))),
+    el('tbody', {}, ...sorted.slice(0, 200).map(r => el('tr', {}, ...D.columns.map(c => el('td', {className: types[c] === 'number' ? 'num' : '', textContent: r.t[c]}))))));
+}
+const picker = (text, options, value, change) => { const s = el('select', {}, ...options.map(([v, t]) => new Option(t, v))); s.value = value; s.onchange = () => change?.(s.value); return [el('label', {}, text, s), s]; };
+function controls() {
+  const box = $('filters'); box.replaceChildren();
+  for (const c of cols('group').slice(0, 4)) {
+    const kinds = [...new Set(rows.map(r => r.t[c]))].filter(Boolean).sort();
+    if (!kinds.includes(filters[c])) filters[c] = '';
+    box.append(picker(c, [['', 'All'], ...kinds.map(k => [k, k])], filters[c], v => { filters[c] = v; draw(); })[0]);
+  }
+  const f = el('input', {type: 'search', placeholder: 'Find in the data', value: find}); f.setAttribute('aria-label', 'Find in the data');
+  f.oninput = () => { find = f.value; draw(); };
+  box.append(f);
+  const measures = [['count|', 'Count of rows'], ...cols('number').flatMap(c => [['sum|' + c, 'Total ' + c], ['average|' + c, 'Average ' + c]])];
+  const [a, kind] = picker('Make a chart', [['bar', 'Bars'], ['line', 'Line'], ['pie', 'Shares']], 'bar'), [b, what] = picker('of', measures, measures[Math.min(1, measures.length - 1)][0]), [c, by] = picker('by', D.columns.map(x => [x, x]), cols('group')[0] || D.columns[0]);
+  $('maker').replaceChildren(a, b, c, el('button', {textContent: 'Add chart'}));
+  $('maker').onsubmit = e => { e.preventDefault(); const [h, value] = what.value.split('|'); charts.push({kind: kind.value, how: h, value, by: by.value}); draw(); $('charts').lastChild.scrollIntoView({block: 'nearest'}); };
+}
+function take(data) {  // new data: keep the filters, charts and sorting the person chose
+  const first = !D || D.columns.join() !== data.columns.join();
+  D = data; colors = {};
+  D.columns.forEach((c, i) => { types[c] = typeOf(c, i); });
+  rows = D.rows.map(r => { const o = {t: {}, n: {}, d: {}}; D.columns.forEach((c, i) => { o.t[c] = r[i]; if (types[c] === 'number') o.n[c] = number(r[i]); if (types[c] === 'date') o.d[c] = day(r[i]); }); return o; });
+  if (first) { filters = {}; order = null; charts = D.charts.length ? D.charts.map(c => ({...c})) : choose(); }
+  $('title').textContent = document.title = D.title;
+  $('when').textContent = (window.DATA ? 'Saved ' : 'Live · updated ') + new Date(D.at || Date.now()).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: window.DATA ? undefined : '2-digit'}) + ' · ' + D.source;
+  controls(); draw();
+}
+onmessage = e => { if (e.source === parent && e.data?.columns) take(e.data); };
+let wide = innerWidth;
+onresize = () => { if (D && innerWidth !== wide) { wide = innerWidth; draw(); } };
+if (window.DATA) { document.body.classList.add('saved'); take(window.DATA); }
+</script>

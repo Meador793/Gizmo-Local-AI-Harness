@@ -25,13 +25,128 @@ async function api(path, body, raw) {
 // ---------- the conversation ----------
 function bubble(who, text) {
   EMPTY.hidden = true;
-  const d = document.createElement('p');
+  const d = document.createElement('div');
   d.className = 'msg ' + who;
   d.dataset.who = who === 'you' ? 'You' : 'Gizmo';
   d.textContent = text;
   $('chat').append(d);
   $('chat').scrollTop = $('chat').scrollHeight;
   return d;
+}
+// Answers can have headings, bullets, bold, code and tables; each section gets its own color, so parts stay apart.
+// Built piece by piece as plain elements, never as HTML from the model.
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
+const inline = text => text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(t => /^\*\*.+\*\*$/.test(t) ? el('strong', '', t.slice(2, -2))
+  : /^`.+`$/.test(t) ? el('code', '', t.slice(1, -1)) : t);
+const MEANS = {green: /^(done|yes|ok|good|low|paid|complete[d]?|active|pass(ed)?|easy|open|approved|on track)$/i,
+  orange: /^(medium|med|pending|in progress|maybe|waiting|due soon|warning|partial|at risk)$/i,
+  red: /^(no|high|urgent|overdue|late|fail(ed)?|bad|blocked|critical|hard|closed|rejected|unpaid|not started)$/i};
+function table(rows) {  // a column that repeats a few short words is a category: the same word gets the same color
+  const [head, ...body] = rows, t = el('table'), tb = el('tbody');
+  const plain = body.map(r => head.map((_, i) => (r[i] || '').trim()));
+  const tags = head.map((_, i) => {
+    const all = plain.map(r => r[i]).filter(Boolean), kinds = [...new Set(all.map(x => x.toLowerCase()))];
+    if (i === 0 || all.length < 3 || kinds.length > 8 || kinds.length === all.length || all.some(x => x.length > 24 || /^[-+$€£]?[\d.,]+%?$/.test(x))) return null;
+    const left = ['blue', 'purple', 'teal', 'pink', 'gray', 'orange', 'green', 'red'], map = {};
+    for (const k of kinds) { const c = Object.keys(MEANS).find(c => MEANS[c].test(k)); if (c) map[k] = c; }
+    for (const k of kinds) map[k] ||= left.find(c => !Object.values(map).includes(c)) || 'gray';
+    return map;
+  });
+  t.append(el('thead', '', el('tr', '', ...head.map(h => el('th', '', ...inline(h.trim()))))), tb);
+  for (const r of plain.slice(0, 500)) tb.append(el('tr', '', ...r.map((x, i) => {
+    const td = el('td', /^[-+$€£]?[\d.,]+%?$/.test(x) ? 'num' : '');
+    if (tags[i] && x) { const tag = el('span', 'tag', x); tag.style.background = COLORS[tags[i][x.toLowerCase()]][0]; td.append(tag); }
+    else td.append(...inline(x));
+    return td;
+  })));
+  return el('div', 'tablebox', t);
+}
+function rich(into, text) {
+  const lines = text.split('\n'), out = [];
+  let section = -1, plain = [];
+  const hue = () => COLORS[HUES[Math.max(section, 0) % 7]][3];
+  const flush = () => { const t = plain.join('\n').replace(/^\n+|\n+$/g, ''); plain = []; if (t) out.push(el('div', '', ...inline(t))); };
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i], fence = l.match(/^\s*```(\w*)/), head = l.match(/^#{1,6}\s+(.+?)\s*#*$/), item = l.match(/^(\s*)([-*•]|\d+[.)])\s+(.+)$/);
+    if (fence) {
+      flush();
+      const code = [];
+      while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]);
+      const pre = el('pre', '', code.join('\n')), start = code.join('\n').trim().toLowerCase();
+      // drawn under the answer, so its code is tucked away
+      const drawn = fence[1].toLowerCase() === 'mermaid' || /^(<svg|<!doctype html|<html)/.test(start);
+      out.push(drawn ? el('details', '', el('summary', '', 'Code'), pre) : pre);
+    } else if (head) {
+      flush(); section++;
+      const h = el('h3', '', ...inline(head[1])); h.style.color = hue(); out.push(h);
+    } else if (item) {
+      flush();
+      const mark = el('span', 'mark', /\d/.test(item[2]) ? item[2] : '•'), li = el('div', 'item', mark, el('span', '', ...inline(item[3])));
+      mark.style.color = hue(); li.style.marginLeft = Math.min(item[1].length, 8) * 8 + 'px';
+      out.push(li);
+    } else if (l.includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] || '') && lines[i + 1].includes('|')) {
+      flush();
+      const rows = [cells(l)];
+      for (i += 2; i < lines.length && lines[i].includes('|'); i++) rows.push(cells(lines[i]));
+      i--; out.push(table(rows));
+    } else plain.push(l);
+  }
+  flush();
+  into.replaceChildren(...out);
+}
+function csvRows(text) {
+  const rows = [[]];
+  let cell = '', quoted = false;
+  const sep = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+  const end = () => { rows[rows.length - 1].push(cell); cell = ''; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += c; i++; } else quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === sep) end();
+    else if (c === '\n') { end(); rows.push([]); }
+    else if (c !== '\r') cell += c;
+  }
+  end();
+  return rows.filter(r => r.some(x => x.trim()));
+}
+// ---------- how far along the reply is ----------
+// An estimate: Ollama doesn't say how long a reply will be, so this goes by how long this model took before (Pace in
+// robot.py). It never goes back, slows down near the end instead of stopping, and reaches 100% only when Gizmo is done.
+const replyBar = el('div', 'reply'), replyFill = el('i'), saying = el('span');
+replyBar.append(el('div', 'track', replyFill), saying);
+replyBar.setAttribute('role', 'progressbar'); replyBar.setAttribute('aria-label', "Gizmo's reply"); replyBar.setAttribute('aria-live', 'off');
+let job = null;
+const ease = x => x < .8 ? x : 1 - .2 * Math.exp(-(x - .8) / .2);  // on time up to 80%, then ever slower
+function progress() {
+  if (!job) return;
+  const now = Date.now(), {load, wait, words, from, at, first, letters} = job;
+  if (!job.paused) {
+    const early = (now - at) / 1000, write = Math.max(words * .15, 1), share = (load + wait) / (load + wait + write);
+    const part = first ? share + (1 - share) * ease(letters / 4 / words) : share * ease(early / (load + wait));
+    job.pct = Math.max(job.pct, Math.min(99, from + (99 - from) * part));
+    job.doing = first ? 'Writing' : early < load ? 'Loading the model' : 'Reading and thinking';
+  }
+  const pct = Math.floor(job.pct), s = Math.floor((now - job.began) / 1000);
+  replyFill.style.width = job.pct + '%';
+  replyBar.setAttribute('aria-valuenow', pct);
+  saying.textContent = `About ${pct}% · ${job.paused ? 'Waiting for your answer' : job.doing} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const chat = $('chat');
+  if (chat.lastElementChild !== replyBar) { chat.append(replyBar); chat.scrollTop = chat.scrollHeight; }  // under the newest words
+}
+function step(plan) {  // the model starts on something: the first go, or the next one after a tool
+  const old = job;
+  if (!old) job = {began: Date.now(), pct: 0, tick: setInterval(progress, 200)};
+  Object.assign(job, plan, {from: job.pct, at: Date.now(), first: false, letters: 0, paused: false});
+  replyBar.classList.remove('done'); progress();
+}
+function finished() {
+  if (!job) return;
+  clearInterval(job.tick); job = null;
+  replyFill.style.width = '100%'; saying.textContent = '100%'; replyBar.setAttribute('aria-valuenow', 100);
+  replyBar.classList.add('done');
+  setTimeout(() => { if (!job) replyBar.remove(); }, 900);
 }
 const cards = {};
 function toolCard(ev) {  // a tool Gizmo is using, under the message that asked for it
@@ -49,6 +164,7 @@ function toolCard(ev) {  // a tool Gizmo is using, under the message that asked 
     c.append(title, args, status);
     $('chat').append(c);
   }
+  if (job) job.paused = ev.state === 'ask';
   const status = c.querySelector('.state');
   c.querySelector('.row')?.remove();
   const words = {run: 'Working…', ask: 'Gizmo wants to do this. Allow it?', done: 'Done.', denied: 'Not allowed.', failed: 'It failed.'};
@@ -77,7 +193,7 @@ const SEAL = `<!doctype html><meta http-equiv="Content-Security-Policy" content=
   + `style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'">`;
 function sealed(html) {
   const f = document.createElement('iframe');
-  f.setAttribute('sandbox', 'allow-scripts');
+  f.setAttribute('sandbox', 'allow-scripts allow-forms');  // forms work inside the page; form-action 'none' stops them sending
   f.referrerPolicy = 'no-referrer';
   const url = URL.createObjectURL(new Blob([SEAL + html], {type: 'text/html;charset=utf-8'}));
   f.onload = () => URL.revokeObjectURL(url);
@@ -85,13 +201,58 @@ function sealed(html) {
   return f;
 }
 let artist, waiting = {}, drawings = 0;  // Mermaid, the diagram library, in a sealed frame of its own; loaded once, when needed
-function drawDiagram(code) {
+// on screen: light lines and see-through boxes, so the background photo shows; copied or saved: dark on white, for documents
+// name: [see-through fill for white words, pale fill for dark words, strong line, light words on a photo]
+const COLORS = {
+  blue: ['#1d4ed8dd', '#dbeafe', '#1d4ed8', '#bfdbfe'], green: ['#15803ddd', '#dcfce7', '#15803d', '#bbf7d0'],
+  orange: ['#b45309dd', '#ffedd5', '#c2410c', '#fed7aa'], purple: ['#7e22cedd', '#f3e8ff', '#7e22ce', '#e9d5ff'],
+  red: ['#b91c1cdd', '#fee2e2', '#b91c1c', '#fecaca'], teal: ['#0f766edd', '#ccfbf1', '#0f766e', '#99f6e4'],
+  pink: ['#be185ddd', '#fce7f3', '#be185d', '#fbcfe8'], gray: ['#475569dd', '#e2e8f0', '#475569', '#e2e8f0'],
+};
+const HUES = Object.keys(COLORS);
+function look(glass) {
+  const fill = HUES.map(h => COLORS[h][glass ? 0 : 1]), line = glass ? '#ffffff' : '#334155', ink = glass ? '#ffffff' : '#0f172a';
+  const v = {darkMode: glass, background: glass ? 'transparent' : '#ffffff', primaryColor: fill[0], secondaryColor: fill[1],
+    tertiaryColor: glass ? '#33415566' : '#f8fafc', primaryTextColor: ink, secondaryTextColor: ink, tertiaryTextColor: ink, textColor: ink,
+    titleColor: ink, primaryBorderColor: line, secondaryBorderColor: line, tertiaryBorderColor: line, lineColor: line,
+    edgeLabelBackground: glass ? '#1f2937dd' : '#ffffff', pieTitleTextColor: ink, pieSectionTextColor: ink, pieLegendTextColor: ink,
+    pieStrokeColor: line, pieOuterStrokeColor: line, pieOpacity: 1,
+    noteBkgColor: fill[2], noteTextColor: ink, noteBorderColor: line,
+    // bars and lines need the strong colors: a pale bar on white paper can't be seen
+    xyChart: {backgroundColor: 'transparent', titleColor: ink, xAxisLabelColor: ink, yAxisLabelColor: ink, xAxisTitleColor: ink,
+      yAxisTitleColor: ink, xAxisLineColor: line, yAxisLineColor: line, xAxisTickColor: line, yAxisTickColor: line,
+      plotColorPalette: glass ? '#3b82f6, #fdba74, #4ade80, #d8b4fe, #f87171, #5eead4' : '#1d4ed8, #f97316, #16a34a, #9333ea, #dc2626, #0d9488'}};
+  for (let i = 0; i < 12; i++) { v['cScale' + i] = v['pie' + (i + 1)] = fill[i % fill.length]; v['cScaleLabel' + i] = ink; }
+  return {theme: 'base', themeVariables: v, gantt: {useWidth: 720}};
+}
+function colored(code, glass) {  // the named colors a diagram uses, and colors for one that has none
+  const ink = glass ? '#fff' : '#0f172a';
+  // a color the model picked itself, without saying what color the words are: choose one that can be read on it
+  code = code.replace(/^(\s*(?:style|classDef)\s.*?\bfill:\s*(#?\w+)(?!.*[ ,]color:).*?);?\s*$/gm, (all, rest, fill) => {
+    const c = document.createElement('canvas').getContext('2d');
+    c.fillStyle = fill; c.fillRect(0, 0, 1, 1);
+    const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+    return `${rest},color:${r * .299 + g * .587 + b * .114 > 140 ? '#000' : '#fff'}`;
+  });
+  if (!/^\s*(flowchart|graph|stateDiagram|classDiagram)/m.test(code)) return code;
+  if (/^\s*(flowchart|graph)/m.test(code) && !/:::|^\s*(class|classDef|style)\s/m.test(code)) {
+    const ids = shape => [...new Set([...code.matchAll(shape)].map(m => m[1]))].join(',');
+    const ask = ids(/\b(\w+)\{+[^{}]/g), ends = ids(/\b(\w+)(?:\(\[|\(\(+)/g);
+    if (ask) code += `\nclass ${ask} orange`;    // decisions
+    if (ends) code += `\nclass ${ends} green`;   // starts and ends
+  }
+  for (const h of HUES)
+    if (new RegExp(`(:::|\\bclass\\s.*\\s)${h}\\b`).test(code) && !new RegExp(`classDef\\s+${h}\\b`).test(code))
+      code += `\nclassDef ${h} fill:${COLORS[h][glass ? 0 : 1]},stroke:${glass ? '#fff' : COLORS[h][2]},color:${ink}`;
+  return code;
+}
+function drawDiagram(code, glass) {
   artist ||= (async () => {
     const lib = await (await fetch('mermaid.min.js')).text();
     const f = sealed(`<body><script>${lib}</script><script>
-      mermaid.initialize({startOnLoad: false, securityLevel: 'strict', theme: 'neutral'});
-      onmessage = async ({data: {id, code}}) => {
-        try { parent.postMessage({id, svg: (await mermaid.render('d' + id, code)).svg}, '*'); }
+      mermaid.initialize({startOnLoad: false, securityLevel: 'strict'});
+      onmessage = async ({data: {id, code, config}}) => {
+        try { parent.postMessage({id, svg: (await mermaid.render('d' + id, code, {config})).svg}, '*'); }
         catch (e) { parent.postMessage({id, error: String(e.message || e).slice(0, 500)}, '*'); }
       };
       parent.postMessage({id: 0}, '*');</script>`);
@@ -110,7 +271,7 @@ function drawDiagram(code) {
   return artist.then(f => new Promise((ok, no) => {
     const id = ++drawings;
     waiting[id] = {ok, no};
-    f.contentWindow.postMessage({id, code}, '*');
+    f.contentWindow.postMessage({id, code: colored(code, glass), config: look(glass)}, '*');
   }));
 }
 function sized(svg) {  // an SVG with no size of its own shows tiny or stretched: take it from its viewBox
@@ -122,11 +283,17 @@ function sized(svg) {  // an SVG with no size of its own shows tiny or stretched
   }
   return new Blob([new XMLSerializer().serializeToString(root)], {type: TYPES.svg});
 }
+const loaded = blob => new Promise((ok, no) => {
+  const i = new Image();
+  i.onload = () => ok(i); i.onerror = () => no(new Error("This picture can't be shown."));
+  i.src = URL.createObjectURL(blob);
+});
 async function toPng(img) {
-  const c = document.createElement('canvas'), k = Math.min(3, 6000 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas'), vector = img.dataset.vector !== undefined, k = Math.min(vector ? 3 : 1, 6000 / Math.max(img.naturalWidth, img.naturalHeight));
   c.width = img.naturalWidth * k; c.height = img.naturalHeight * k;
   const g = c.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  if (vector) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); }
+  g.drawImage(img, 0, 0, c.width, c.height);
   return new Promise(ok => c.toBlob(ok, 'image/png'));
 }
 function saveAs(blob, name) {
@@ -134,6 +301,38 @@ function saveAs(blob, name) {
   a.href = URL.createObjectURL(blob); a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+let sheet;  // the dashboard's drawing part, fetched once
+async function dashboard(path, card, view, button, down) {  // kept up to date for as long as its card is on the page
+  const ask = async since => {
+    const r = await fetch(`/api/dashboard?path=${encodeURIComponent(path)}&since=${encodeURIComponent(since)}`, {headers: {'X-Gizmo': KEY}});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error);
+    return data;
+  };
+  sheet ||= await (await fetch('dashboard.html')).text();
+  let now = await ask('');
+  now.at = Date.now();
+  const page = sealed(sheet), hand = () => page.contentWindow.postMessage(now, '*');
+  page.title = now.title; page.className = 'clear';
+  page.addEventListener('load', hand);
+  card.querySelector('b').textContent = now.title; card.classList.add('wide');
+  view.append(page); down();
+  const alive = async () => {
+    if (!card.isConnected) return;  // the conversation was cleared
+    if (!document.hidden) try {
+      const next = await ask(now.stamp);
+      if (!next.same) { now = {...next, at: Date.now()}; hand(); }
+      card.classList.remove('stale');
+    } catch { card.classList.add('stale'); }
+    setTimeout(alive, now.every * 1000);
+  };
+  setTimeout(alive, now.every * 1000);
+  button('Copy data', () => navigator.clipboard.writeText([now.columns, ...now.rows].map(r => r.join('\t')).join('\n'))
+    .then(() => say('Copied the data. Paste it into a spreadsheet.'), () => say("Couldn't copy that. Use Save instead.")));
+  button('Full screen', () => page.requestFullscreen());
+  button('Save', () => saveAs(new Blob(['<!doctype html><script>window.DATA=' + JSON.stringify(now).replace(/</g, '\\u003c') + '</' + 'script>' + sheet],
+    {type: 'text/html'}), path.split('/').pop().replace(/\.dash$/, '.html')));  // one page that opens anywhere, as of now
 }
 async function fileCard({path, size: bytes}) {
   const name = path.split('/').pop(), kind = name.split('.').pop().toLowerCase();
@@ -146,44 +345,60 @@ async function fileCard({path, size: bytes}) {
   chat.append(card); down();
   const problem = text => { const p = document.createElement('p'); p.textContent = text; view.append(p); down(); };
   try {
+    if (kind === 'dash') { await dashboard(path, card, view, button, down); return; }
     const r = await fetch('/api/file?path=' + encodeURIComponent(path), {headers: {'X-Gizmo': KEY}});
     if (!r.ok) throw new Error((await r.json()).error);
     const blob = await r.blob();
-    const picture = b => new Promise((ok, no) => {
-      const i = new Image();
-      i.onload = () => { view.append(i); down(); ok(i); };
-      i.onerror = () => no(new Error("This picture can't be shown."));
-      i.alt = name; i.src = URL.createObjectURL(b);
-    });
+    const show = i => { i.alt = name; view.append(i); down(); return i; };
     const text = () => blob.text();
-    button('Save', () => saveAs(blob, name));
+    // the clipboard takes a promise, so the picture can still be on its way when the click happens
+    const copy = make => button('Copy', () => navigator.clipboard.write([new ClipboardItem(make())])
+      .then(() => say(`Copied ${name}. Paste it anywhere.`), () => say("Couldn't copy that. Use Save instead.")));
+    const copyPicture = img => copy(() => ({'image/png': Promise.resolve(img()).then(toPng)}));
+    const copyText = () => copy(() => ({'text/plain': text().then(t => new Blob([t], {type: 'text/plain'}))}));
     if (kind === 'mmd') {
       const code = await text();
       try {
-        const img = await picture(sized(await drawDiagram(code)));
-        head.lastChild.textContent = 'Save picture';
-        head.lastChild.onclick = async () => saveAs(await toPng(img), name.replace(/\.mmd$/, '.png'));
+        show(await loaded(sized(await drawDiagram(code, true)))).className = 'glass';
+        let paper;
+        const onPaper = () => paper ||= drawDiagram(code, false).then(svg => loaded(sized(svg))).then(i => { i.dataset.vector = ''; return i; });
+        copyPicture(onPaper);
+        button('Save', async () => saveAs(await toPng(await onPaper()), name.replace(/\.mmd$/, '.png')));
       } catch (e) {  // small models get the diagram language wrong now and then
         problem("This diagram has a mistake in it, so it couldn't be drawn.");
         const pre = document.createElement('pre'); pre.textContent = code; view.append(pre);
+        copyText();
         button('Ask Gizmo to fix it', () => {
           $('msg').value = `Fix the diagram ${path} and show it again with make_file. The error was: ${e.message}`;
           $('say').requestSubmit();
         });
         down();
       }
-    } else if (kind === 'svg') await picture(sized(await text()));
-    else if (TYPES[kind]) await picture(new Blob([blob], {type: TYPES[kind]}));
+      return;
+    }
+    if (kind === 'svg' || TYPES[kind]) {
+      const img = show(await loaded(kind === 'svg' ? sized(await text()) : new Blob([blob], {type: TYPES[kind]})));
+      if (kind === 'svg') { img.dataset.vector = ''; card.classList.add('drawn'); }
+      copyPicture(() => img);
+    }
     else if (kind === 'html' || kind === 'htm') {
       const page = sealed(await text());
       page.title = name;
+      copyText();
       button('Full screen', () => page.requestFullscreen());
       view.append(page); down();
-    } else if (/^(md|txt|csv|json|ics|srt|py|js|css|ts|xml|yml|yaml|log|ps1|sh|bat|java|c|cpp|cs|go|rs|sql)$/.test(kind)) {
+    } else if (kind === 'csv' || kind === 'md') {
+      const box = el('div', 'doc'), all = await text();
+      if (kind === 'md') rich(box, all); else box.append(table(csvRows(all)));
+      view.append(box); down();
+      copyText();
+    } else if (/^(txt|json|ics|srt|py|js|css|ts|xml|yml|yaml|log|ps1|sh|bat|java|c|cpp|cs|go|rs|sql)$/.test(kind)) {
       const all = await text(), pre = document.createElement('pre');
       pre.textContent = all.length > 20000 ? all.slice(0, 20000) + '\n… Save the file to see the rest.' : all;
       view.append(pre); down();
+      copyText();
     } else problem(`${bytes < 1e6 ? Math.ceil(bytes / 1e3) + ' KB' : size(bytes)}. Save it to open it.`);
+    button('Save', () => saveAs(blob, name));
   } catch (e) { problem(e.message); }
 }
 function mcpStatus(list) {
@@ -195,29 +410,35 @@ function mcpStatus(list) {
 }
 function note(text) { EMPTY.hidden = true; const d = document.createElement('p'); d.className = 'note'; d.textContent = text; $('chat').append(d); }
 function line(text) {  // one line Gizmo printed
-  if (text === '@@replay') { $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; live = null; return; }
+  if (text === '@@replay') { finished(); $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; live = null; return; }
   if (text === '@@starting') {  // a new conversation: the last one was saved
-    $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; running = true; live = null;
+    finished(); $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; running = true; live = null;
     say('Getting ready… you can type now.'); refresh().catch(() => {}); return;
   }
   if (text.startsWith('@@exit')) {
-    running = false; live = null;
+    running = false; live = null; finished();
     say('Gizmo stopped. Open Details and errors in Settings, then press Restart.');
     $('log').parentElement.open = true;
     note('Gizmo stopped. The reason is in Settings, under Details and errors.');
     return;
   }
+  if (text.startsWith('@@step ')) { step(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@tool ')) { toolCard(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@file ')) { live = null; fileCard(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@mcp ')) { mcpStatus(JSON.parse(text.slice(6))); return; }
   if (text.startsWith('@@tok ')) {  // a streamed piece of the reply
     live = live || bubble('bot', '');
-    if (live.dataset.pending !== undefined) { live.textContent = ''; delete live.dataset.pending; }
-    live.textContent += JSON.parse(text.slice(6));
-    $('chat').scrollTop = $('chat').scrollHeight;
+    delete live.dataset.pending;
+    const more = JSON.parse(text.slice(6));
+    if (job) { job.first = true; job.letters += more.length; }
+    live.raw = (live.raw || '') + more;
+    if (!live.drawing) {  // at most once per screen refresh, however fast the words come
+      const b = live;
+      b.drawing = requestAnimationFrame(() => { b.drawing = 0; rich(b, b.raw); $('chat').scrollTop = $('chat').scrollHeight; });
+    }
   } else if (text === '@@end') {
     if (live?.dataset.pending !== undefined) live.remove();  // a command or a problem: nothing more is coming
-    live = null; answering = false; ready();
+    live = null; answering = false; finished(); ready();
   }
   else if (text.startsWith('Loading: ')) say('Loading ' + text.slice(9));
   else if (text.startsWith('Reading ')) say(text);  // a picture being read: it can take a moment

@@ -10,6 +10,8 @@ await p.goto(`http://127.0.0.1:${port}/?t=${token}`);
 await p.waitForSelector('#model option[value="qwen3.5:4b"]', {state: 'attached'});
 if (await p.inputValue('#model') !== 'qwen3.5:4b') throw Error('quick model by default');
 try { await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 30000}); } catch (e) { console.log('STATUS WAS:', await p.textContent('#status'), '| LOG:', (await p.textContent('#log')).slice(-600)); throw e; }
+// every reply has a progress bar: it only goes up, stays under 100% until the reply is done, then leaves
+await p.evaluate(() => { window.pcts = []; setInterval(() => { const b = document.querySelector('.reply'); if (b) pcts.push(+b.getAttribute('aria-valuenow')); }, 20); });
 // typing and a streamed reply
 await p.fill('#msg', 'hello'); await p.press('#msg', 'Enter');
 await p.waitForSelector('.msg.you:has-text("hello")');
@@ -175,10 +177,32 @@ const given = n => p.locator('.given', {hasText: n});
 await p.waitForFunction(() => [...document.querySelectorAll('.given')].find(c => c.textContent.includes('plan.mmd'))?.querySelector('img')?.naturalWidth > 200, null, {timeout: 60000});
 await given('drawing.svg').locator('img').waitFor();
 if (await given('drawing.svg').locator('img').evaluate(i => i.naturalWidth) !== 200) throw Error('drawing has the wrong size');
-await given('notes.md').locator('pre:has-text("Hello")').waitFor();
+await given('notes.md').locator('.doc:has-text("Hello")').waitFor();
 await given('bad.mmd').locator('button:has-text("Ask Gizmo to fix it")').waitFor();
-const [png] = await Promise.all([p.waitForEvent('download'), given('plan.mmd').locator('button', {hasText: 'Save picture'}).click()]);
+const [png] = await Promise.all([p.waitForEvent('download'), given('plan.mmd').locator('button', {hasText: 'Save'}).click()]);
 if (png.suggestedFilename() !== 'plan.png' || fs.readFileSync(await png.path()).subarray(1, 4).toString() !== 'PNG') throw Error('diagram not saved as a PNG');
+// the card is see-through, so the background photo shows; Copy puts a picture or the text on the clipboard
+if (await given('plan.mmd').evaluate(c => getComputedStyle(c).backgroundColor) !== 'rgba(0, 0, 0, 0)') throw Error('diagram card is not see-through');
+const corner = await given('plan.mmd').locator('img').evaluate(i => { const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+  const g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(1, 1, 1, 1).data[3]; });
+if (corner !== 0) throw Error('diagram has a solid background');
+await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+const clip = () => p.evaluate(async () => (await navigator.clipboard.read())[0].types.join());
+await given('plan.mmd').locator('button', {hasText: 'Copy'}).click();
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Copied plan.mmd'));
+if (await clip() !== 'image/png') throw Error('diagram not copied as a picture: ' + await clip());
+await given('notes.md').locator('button', {hasText: 'Copy'}).click();
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Copied notes.md'));
+// color sorts things: each section of an answer, categories in a table, and decisions in a diagram
+const answer = p.locator('.msg.bot', {hasText: 'Here they are.'});
+const hues = await answer.locator('h3').evaluateAll(h => h.map(x => getComputedStyle(x).color));
+if (hues.length !== 2 || hues[0] === hues[1]) throw Error('sections not colored apart: ' + hues);
+if (await answer.locator('strong').textContent() !== 'Bike' || await answer.locator('td').count() !== 2) throw Error('answer not formatted');
+if (await answer.locator('img').count()) throw Error('HTML from the model was run');
+const tag = await given('tasks.csv').locator('.tag').evaluateAll(t => t.map(x => x.textContent + ' ' + x.style.background));
+if (new Set(tag).size !== 4 || tag.length !== 6) throw Error('categories not colored: ' + tag);
+if (!(await given('tasks.csv').locator('td').first().textContent()).startsWith('Paint, wall')) throw Error('csv quotes');
+if (await p.evaluate(() => navigator.clipboard.readText()) !== '# Notes\nHello') throw Error('text not copied');
 // the page works, but it's sealed off from Gizmo, this window, its key and the internet
 const box = await (await given('page.html').locator('iframe').elementHandle()).contentFrame();
 await box.click('button');
@@ -187,7 +211,43 @@ await box.waitForFunction(() => window.got.net);
 const got = await box.evaluate(() => window.got), key = new URL(p.url()).searchParams.get('t');
 if (got.net !== 'blocked' || got.parent !== 'blocked' || got.store !== 'blocked' || got.origin !== 'null') throw Error('page not sealed: ' + JSON.stringify(got));
 if (!key || JSON.stringify(got).includes(key)) throw Error("the page can see Gizmo's key: " + JSON.stringify(got));
-if (process.env.GIZMO_TEST_SHOT) { await given('plan.mmd').scrollIntoViewIfNeeded(); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '1.png'}); await given('page.html').scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '2.png'}); }
+if (process.env.GIZMO_TEST_SHOT) { await given('plan.mmd').scrollIntoViewIfNeeded(); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '1.png'}); await answer.scrollIntoViewIfNeeded(); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '4.png'}); await png.saveAs(process.env.GIZMO_TEST_SHOT + '3.png'); await given('page.html').scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '2.png'}); }
+// a live dashboard: right totals, filters, a chart of your own, and it follows its data file by itself
+const csv = A + '/workspace/made/sales.csv', dashCard = p.locator('.given.wide');
+const board = await (await dashCard.locator('iframe').elementHandle()).contentFrame();
+await board.waitForSelector('.tiles .card');
+const money = rows => rows.reduce((a, r) => a + +r.replace(/^.*?\$/, '').replace(/[",]/g, ''), 0);
+const all = fs.readFileSync(csv, 'utf8').trim().split('\n').slice(1), tile = i => board.locator('.tiles b').nth(i).textContent();
+if (await tile(0) !== String(all.length)) throw Error('dashboard rows: ' + await tile(0));
+if (Math.abs(+(await tile(2)).replace(/[$,]/g, '') - money(all)) > 1) throw Error('dashboard total: ' + await tile(2) + ' not ' + money(all));
+if (await board.locator('.charts section').count() !== 4) throw Error('dashboard charts');
+if (process.env.GIZMO_TEST_SHOT) { await dashCard.scrollIntoViewIfNeeded(); await p.waitForTimeout(1200); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '6.png'}); }
+await board.selectOption('.filters select >> nth=0', 'East');
+const east = all.filter(r => r.includes(',East,'));
+if (Math.abs(+(await tile(2)).replace(/[$,]/g, '') - money(east)) > 1) throw Error('filter total: ' + await tile(2));
+await board.click('.maker button');
+if (await board.locator('.charts section').count() !== 5) throw Error('own chart not added');
+fs.appendFileSync(csv, '2026-09-30,East,Tea,1,$1000.00\n');
+await board.waitForFunction(n => document.querySelector('.tiles b').textContent === String(n), east.length + 1, {timeout: 15000});
+if (await board.locator('.charts section').count() !== 5) throw Error('an update lost the chart the user added');
+const [page] = await Promise.all([p.waitForEvent('download'), dashCard.locator('button', {hasText: 'Save'}).click()]);
+if (page.suggestedFilename() !== 'Sales.html') throw Error('dashboard saved as ' + page.suggestedFilename());
+await page.saveAs(A + '/Sales.html');
+const alone = await p.context().browser().newPage();  // the saved copy opens by itself, with its data inside
+await alone.goto('file://' + A + '/Sales.html');
+if (await alone.locator('.tiles b').first().textContent() !== String(all.length + 1)) throw Error('saved dashboard has no data');
+const scale = await alone.locator('.charts svg[height]').evaluateAll(s => s.map(x => x.getBoundingClientRect().width / x.viewBox.baseVal.width));
+if (scale.some(x => Math.abs(x - 1) > .05)) throw Error('charts drawn at the wrong size: ' + scale);
+if (process.env.GIZMO_TEST_SHOT) await alone.screenshot({path: process.env.GIZMO_TEST_SHOT + '7.png', fullPage: true});
+await alone.close();
+await p.evaluate(() => { pcts.length = 0; });
+await p.fill('#msg', 'how far along'); await p.press('#msg', 'Enter');
+await p.waitForSelector('.reply');
+if (process.env.GIZMO_TEST_SHOT) { await p.waitForTimeout(450); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '5.png'}); }
+await p.waitForFunction(() => pcts.length > 5 && !document.querySelector('.reply'));
+const pcts = await p.evaluate(() => pcts), early = pcts.filter(x => x < 100);
+if (pcts.some((x, i) => i && x < pcts[i - 1])) throw Error('progress went back: ' + pcts);
+if (new Set(early).size < 4 || pcts[pcts.length - 1] !== 100) throw Error('progress did not move: ' + pcts);
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));

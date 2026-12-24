@@ -20,7 +20,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 TESTS = REPO / "tests"
 SKIP = shutil.ignore_patterns("__pycache__", "memory.json", "saved", ".server.json", ".browser", "workspace",
-                              "mcp.json", "lessons", "lessons.md", "knowledge", "venv", "uv")
+                              "mcp.json", "lessons", "lessons.md", "pace.json", "knowledge", "venv", "uv")
 APP = None
 
 
@@ -234,8 +234,34 @@ class Giving(unittest.TestCase):
         with self.assertRaises(ValueError):
             skills.edit_picture("attached/pic.jpg", crop="50,0,10,100")
 
+    def test_dashboard_reads_data_and_follows_it(self):
+        import dash
+        sales = "Date,Region,Sales\n2026-01-01,East,\"$1,200\"\n2026-01-02,West,$300\n"
+        (skills.WORKSPACE / "attached").mkdir(parents=True)
+        (skills.WORKSPACE / "attached/sales.csv").write_text(sales)
+        said = skills.make_dashboard("My Sales!", "attached/sales.csv", "bar: sum of sales by region\nline: average Sales over Date per Region; pie chart: count by Region")
+        self.assertIn("2 rows with the columns Date, Region, Sales", said)
+        file = skills.WORKSPACE / "made/My Sales.dash"
+        now = dash.load(file, skills.WORKSPACE)
+        self.assertEqual(now["rows"][0], ["2026-01-01", "East", "$1,200"])
+        self.assertEqual(now["charts"][1], {"kind": "line", "how": "average", "value": "Sales", "by": "Date", "per": "Region"})
+        self.assertEqual(now["charts"][2]["how"], "count")
+        self.assertTrue(dash.load(file, skills.WORKSPACE, now["stamp"])["same"])
+        time.sleep(0.02)
+        (skills.WORKSPACE / "attached/sales.csv").write_text(sales + "2026-01-03,East,$50\n")
+        self.assertEqual(dash.load(file, skills.WORKSPACE, now["stamp"])["total"], 3)
+        with self.assertRaisesRegex(ValueError, "the columns are: Date, Region, Sales"):  # so the model can correct itself
+            skills.make_dashboard("x", "attached/sales.csv", "bar: Profit by Region")
+        file.write_text(json.dumps({"title": "x", "data": "../settings.json"}))
+        with self.assertRaises(ValueError):  # never reads outside the workspace, whatever the file says
+            dash.load(file, skills.WORKSPACE)
+        skills.make_dashboard("Typed", "```csv\na;b\nx;1\ny;2\n```")
+        self.assertEqual(dash.load(skills.WORKSPACE / "made/Typed.dash", skills.WORKSPACE)["columns"], ["a", "b"])
+        self.assertEqual(dash.parse('{"items": [{"a": 1}, {"a": 2, "b": null}]}', ".json"), (["a", "b"], [["1", ""], ["2", ""]]))
+
     def test_tools_offered_for_files_and_pictures(self):
         names = lambda text: {getattr(f, "__name__", "") for f in skills.tools_for(text)}
+        self.assertIn("make_dashboard", names("make a dashboard of my sales"))
         self.assertIn("make_file", names("draw me a flowchart of a coffee shop"))
         self.assertNotIn("edit_picture", names("rotate it 90 degrees"))  # nothing to rotate
         skills.ATTACHED[:] = ["pic.jpg"]
@@ -262,6 +288,7 @@ class Client:
     def __init__(self, **k): pass
     def show(self, m): return N(capabilities=["completion", "tools"], modelinfo={"x.context_length": 32768})
     def list(self): return N(models=[])
+    def ps(self): return N(models=[])
     chat = staticmethod(answer)
 def module(name, **k):
     m = types.ModuleType(name); m.__dict__.update(k); sys.modules[name] = m
@@ -300,6 +327,11 @@ class Conversation(unittest.TestCase):
         self.assertEqual((APP / "knowledge/note.txt").read_text(), "teh end")
         first = next(i for i, x in enumerate(lines) if x.startswith("@@file "))
         self.assertLess(first, lines.index("@@end"))  # under the answer it belongs to, before Gizmo is Ready again
+        steps = [json.loads(x[7:]) for x in lines if x.startswith("@@step ")]
+        self.assertEqual(len(steps), 4)  # one before each time the model is asked: the edit took two
+        self.assertGreater(steps[0]["load"], 0)  # not in memory yet
+        self.assertLess(steps[3]["wait"], steps[0]["wait"])  # it answered fast, so the next estimate is shorter
+        (APP / "pace.json").unlink()
         seen = json.loads(next(x for x in lines if x.startswith("SEEN "))[5:])
         self.assertIn("[Copies you can change: attached/note.txt]", seen[0])
         self.assertIn("[Files shown with your last answer: attached/note.txt]", seen[2])  # so "change it" works next
