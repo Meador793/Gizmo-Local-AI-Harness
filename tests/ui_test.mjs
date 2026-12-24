@@ -161,6 +161,14 @@ if (!fs.existsSync(A + '/web/bg/my-lake-photo.jpg')) throw Error('one click dele
 await p.locator('#bglist button.sure').click();
 await p.waitForFunction(() => ![...document.querySelectorAll('#scene option')].some(o => o.value === 'my-lake-photo'));
 if (fs.existsSync(A + '/web/bg/my-lake-photo.jpg')) throw Error('picture not deleted');
+// the status line goes back to Ready after a notice, and after a command (not only after a whole conversation)
+const isReady = () => p.evaluate(() => document.querySelector('#status').textContent.startsWith('Ready'));
+await p.evaluate(() => { document.querySelector('#status').textContent = ''; });
+await p.fill('#msg', 'save this conversation'); await p.press('#msg', 'Enter');
+await p.waitForSelector('.msg.bot:has-text("Conversation saved.")');
+for (let i = 0; i < 50 && !(await isReady()); i++) await p.waitForTimeout(100);
+if (!(await isReady())) throw Error('not Ready after a command: ' + await p.textContent('#status'));
+if (await p.$('.msg[data-pending]')) throw Error('a waiting bubble was left behind');
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));
@@ -172,6 +180,9 @@ const shot = () => (fs.existsSync(A + '/knowledge') ? fs.readdirSync(A + '/knowl
 for (let i = 0; i < 50 && !shot(); i++) await p.waitForTimeout(100);
 if (!shot()) throw Error('pasted screenshot not saved');
 await p.waitForSelector(`#ctx .chip:has-text("${shot()}")`);  // waiting to go with the next message
+// the notice about it clears back to Ready by itself
+for (let i = 0; i < 100 && !(await isReady()); i++) await p.waitForTimeout(100);
+if (!(await isReady())) throw Error('notice never cleared: ' + await p.textContent('#status'));
 // what Gizmo learned, edited in Settings, by topic
 await p.fill('#lessons', '## weather\n- Give temperatures in Fahrenheit\n\n## Permanent rules\n- Call me Ben');
 await p.click('#lsave');

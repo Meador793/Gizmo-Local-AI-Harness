@@ -16,6 +16,11 @@ for line in sys.stdin:
             print("@@tok " + json.dumps(t), flush=True)
         print("@@end", flush=True)
         continue
+    if "typed" in msg and msg["typed"] == "save this conversation":  # a command: one line, then done
+        print("You:", msg["typed"], flush=True)
+        print("Robot: Conversation saved.", flush=True)
+        print("@@end", flush=True)
+        continue
     if "typed" in msg and "build" in msg["typed"]:
         print("You:", msg["typed"], flush=True)
         print("@@tool " + json.dumps({"id": 1, "name": "write_file", "args": {"path": "index.html", "content": "<h1>Hi</h1>"}, "state": "run"}), flush=True)

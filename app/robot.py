@@ -492,6 +492,8 @@ def main():
                         say("I can't reach my brain. Check that Ollama is running.")
                 if problem := skills.after_turn():
                     say(problem)
+                if skills.APP:
+                    print("@@end", flush=True)  # done with this message, whatever it was: the app shows Ready again
         finally:
             skills.halt()
 

@@ -48,6 +48,7 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Status line returns to Ready after every message, command or error, and a few seconds after any notice.
 - Pictures are read only when sent with a message, never at startup (old screenshots were re-read on every start).
 - Attachments are per message (up to 15), shown in the sent bubble; a model that sees gets pictures directly; otherwise the smallest vision model reads them (900 s timeout); 👁 badge for vision models.
 - Context up to 1M tokens, sized to the model and this computer's RAM; the model sees as much of the conversation as fits (was the last 10 messages); up to 15 attachments.

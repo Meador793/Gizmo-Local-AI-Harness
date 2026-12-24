@@ -3,7 +3,13 @@ const $ = id => document.getElementById(id);
 const KEY = new URLSearchParams(location.search).get('t') || '';  // the server's key, given in this window's address
 const EMPTY = $('empty');
 let live = null, attached = [], busy = false, running = false;
-const say = t => { $('status').textContent = t; };
+let answering = false, settle;
+const say = t => {  // a notice clears back to Ready a few seconds after Gizmo goes idle
+  $('status').textContent = t;
+  clearTimeout(settle);
+  const later = () => { if (!running) return; if (answering || busy) settle = setTimeout(later, 1000); else ready(); };
+  if (!/^Ready\./.test(t)) settle = setTimeout(later, 6000);
+};
 const log = t => { const l = $('log'); l.textContent = (l.textContent + t).slice(-30000); l.scrollTop = l.scrollHeight; };
 const ready = () => say($('listen').checked ? 'Ready. Type, or say "Hey Gizmo…"' : 'Ready. Type a message.');
 
@@ -91,7 +97,10 @@ function line(text) {  // one line Gizmo printed
     if (live.dataset.pending !== undefined) { live.textContent = ''; delete live.dataset.pending; }
     live.textContent += JSON.parse(text.slice(6));
     $('chat').scrollTop = $('chat').scrollHeight;
-  } else if (text === '@@end') { live = null; ready(); }
+  } else if (text === '@@end') {
+    if (live?.dataset.pending !== undefined) live.remove();  // a command or a problem: nothing more is coming
+    live = null; answering = false; ready();
+  }
   else if (text.startsWith('Loading: ')) say('Loading ' + text.slice(9));
   else if (text.startsWith('Reading ')) say(text);  // a picture being read: it can take a moment
   else if (text.startsWith('You: ')) {  // show at once that Gizmo heard, before its first word
@@ -99,7 +108,7 @@ function line(text) {  // one line Gizmo printed
     if (mine >= 0) { const [m] = sent.splice(mine, 1); if (m.files.length) filesIn(b, m.files); }
     if (live?.dataset.pending !== undefined) live.remove();
     live = bubble('bot', '…'); live.dataset.pending = '';
-    say('Gizmo is answering…');
+    answering = true; say('Gizmo is answering…');
   } else if (text.startsWith('Robot: ')) {
     if (live?.dataset.pending !== undefined) { live.textContent = text.slice(7); delete live.dataset.pending; live = null; }
     else bubble('bot', text.slice(7));
