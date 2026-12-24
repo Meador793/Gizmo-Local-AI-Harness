@@ -222,16 +222,19 @@ class References(unittest.TestCase):
 
     def test_the_list_is_written_from_the_pages_themselves(self):
         pages, books = self.refs.lookup("Why is the sky blue?")
-        self.assertEqual({s["short"] for s in pages}, {"Smith, 2024", "Wikipedia, 2026", '"Sky notes", n.d.'})
+        self.assertEqual({s["short"] for s in pages}, {"Smith, 2024", '"Sky notes", n.d.'})  # not Wikipedia or Reddit
+        self.assertNotIn("wikipedia", skills.web_search("sky").lower())
         by = {s["short"]: self.refs.apa(s) for s in pages}
         self.assertEqual(by["Smith, 2024"], "Smith, J. Q. (2024, March 5). *Why Is the Sky Blue?* NASA. https://www.nasa.gov/sky")
-        self.assertEqual(by["Wikipedia, 2026"], "Wikipedia. (2026, November 2). *Sky*. https://en.wikipedia.org/wiki/Sky")
+        for bad in ("en.wikipedia.org", "simple.m.wikipedia.org", "www.wikiwand.com", "dbpedia.org"):
+            self.assertRegex(bad, skills.NOT_SOURCES)
+        self.assertNotRegex("www.wikihow.com", skills.NOT_SOURCES)
         self.assertRegex(by['"Sky notes", n.d.'], r"^\*Sky notes\*\. \(n\.d\.\)\. plain\.example\. Retrieved \w+ \d+, \d{4}, from https://plain")
         self.assertEqual([self.refs.apa(b) for b in books],  # no novels, and nothing that can't be told apart from one
                          ["Hoeppe, G., & Stewart, J. (2007). *The Blue Sky*. Open Library. https://openlibrary.org/works/OL2W"])
         cited = self.refs.listing("Blue light scatters most (Smith, 2024).", pages, books)
         self.assertTrue(cited.startswith("## References\n- Smith"))
-        self.assertNotIn("Wikipedia", cited)  # only what the answer used
+        self.assertNotIn("Sky notes", cited)  # only what the answer used
         self.assertIn("not read by Gizmo", cited)
         self.assertIn("to check this against", self.refs.listing("It just is.", pages, []))
         self.assertIn("unchecked", self.refs.listing("It just is.", [], []))

@@ -134,13 +134,19 @@ def _text(html):
     return " ".join(" ".join(w.out).split())
 
 
+# Wikipedia, its sister sites, and sites that republish its articles: never a source
+NOT_SOURCES = re.compile(r"(^|\.)(wikipedia|wikimedia|wiktionary|wikiquote|wikibooks|wikiversity|wikidata|wikiwand|dbpedia|alchetron|"
+                         r"infogalactic|everybodywiki|wikizero|kiddle|fandom)\.\w+$", re.I)
+
+
 def search_results(query):
-    """[(title, snippet, link)] for a web search."""
+    """[(title, snippet, link)] for a web search, without Wikipedia."""
     # shortcut: DuckDuckGo's plain HTML page, no key needed; switch to a search API if it starts refusing
     html = web("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})).decode("utf-8", "replace")
     found = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', html, re.S)
-    return [(_text(title), _text(snippet), urllib.parse.unquote(re.search(r"uddg=([^&]+)", link)[1]) if "uddg=" in link else link)
-            for link, title, snippet in found if "duckduckgo.com/y.js" not in link][:8]  # y.js links are ads
+    results = [(_text(title), _text(snippet), urllib.parse.unquote(re.search(r"uddg=([^&]+)", link)[1]) if "uddg=" in link else link)
+               for link, title, snippet in found if "duckduckgo.com/y.js" not in link]  # y.js links are ads
+    return [r for r in results if not NOT_SOURCES.search(urllib.parse.urlparse(r[2]).hostname or "")][:8]
 
 
 def web_search(query: str) -> str:
@@ -195,10 +201,6 @@ def page(url):
         r'"author"\s*:\s*[\[{][^\]}]*?"name"\s*:\s*"((?:[^"\\]|\\.)+)"', r'"author"\s*:\s*"((?:[^"\\]|\\.)+)"')
     date = (meta("article:published_time", "citation_publication_date", "citation_date", "date", "pubdate")
             or article(r'"datePublished"\s*:\s*"([^"]+)"')).replace("/", "-")
-    if parts.hostname.endswith("wikipedia.org"):  # no one author, and the page is as new as its last change
-        author, date = "", article(r'"dateModified"\s*:\s*"([^"]+)"')
-        return {"title": title.removesuffix(" - Wikipedia"), "author": "", "url": url, "plain": plain, "text": _text(html),
-                "date": date, "site": "Wikipedia"}
     return {"title": title, "author": author, "url": url, "plain": plain, "text": _text(html), "date": date,
             "site": meta("og:site_name") or parts.hostname.removeprefix("www.")}
 
