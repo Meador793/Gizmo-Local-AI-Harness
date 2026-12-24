@@ -68,7 +68,7 @@ Run $uv @('venv', '--python', '3.13', '--allow-existing', 'venv')
 Step 'Installing the speech and helper software (about 1 GB, first time only)'
 Run $uv @('pip', 'install', '--python', 'venv\Scripts\python.exe',
   'faster-whisper==1.2.1', 'ollama==0.6.5', 'openwakeword==0.6.0', 'piper-tts==1.9.1', 'sounddevice==0.5.6',
-  'pypdf==7.4.0', 'send2trash==1.8.3', 'mcp==2.4.0')
+  'pypdf==7.4.0', 'pillow==13.0.0', 'send2trash==1.8.3', 'mcp==2.4.0')
 
 Step 'Downloading the voice and the ears'
 if (-not (Test-Path 'en_US-lessac-medium.onnx')) { Run 'venv\Scripts\python.exe' @('-m', 'piper_tts.download_voices', 'en_US-lessac-medium') }

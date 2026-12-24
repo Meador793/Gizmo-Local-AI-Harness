@@ -187,6 +187,124 @@ class Tools(unittest.TestCase):
         self.assertTrue(skills.TLS.check_hostname)
 
 
+class Giving(unittest.TestCase):
+    """Answers with more than words: files, diagrams, pages, and edited copies of what the user sent."""
+
+    def setUp(self):
+        shutil.rmtree(skills.WORKSPACE, ignore_errors=True)
+        for x in (skills.GIVEN, skills.LAST, skills.ATTACHED):
+            x.clear()
+
+    def test_make_file_never_overwrites_and_makes_nothing_that_runs(self):
+        skills.make_file("Weekly Plan.mmd", "```mermaid\nflowchart LR\n  A --> B\n```")
+        skills.make_file("Weekly Plan.mmd", "second")
+        skills.make_file("../../escape.svg", "<svg viewBox='0 0 1 1'/>")
+        self.assertEqual(skills.GIVEN, ["made/Weekly Plan.mmd", "made/Weekly Plan-2.mmd", "made/escape.svg"])
+        self.assertEqual((skills.WORKSPACE / "made/Weekly Plan.mmd").read_text(), "flowchart LR\n  A --> B")
+        self.assertIn("xmlns", (skills.WORKSPACE / "made/escape.svg").read_text())
+        for bad in ("run.bat", "x.ps1", "x.exe", "x.py"):
+            with self.assertRaises(ValueError, msg=bad):
+                skills.make_file(bad, "x")
+
+    def test_files_are_handed_over_once_and_diagrams_in_the_answer_count(self):
+        self.assertEqual(skills.hand_over("Sure:\n```mermaid\npie\n  \"A\": 1\n```\nand ```python\nprint(1)\n```"), ["made/diagram.mmd"])
+        self.assertEqual(skills.hand_over("Just words."), [])
+        self.assertEqual(skills.LAST, ["made/diagram.mmd"])  # still known, for "make it bigger"
+        names = {f.__name__ for f in skills.tools_for("change the second step")}
+        self.assertTrue({"read_file", "make_file"} <= names)
+
+    def test_edits_go_to_a_copy_never_the_original(self):
+        from PIL import Image
+        skills.KNOWLEDGE.mkdir(exist_ok=True)
+        (skills.KNOWLEDGE / "list.txt").write_text("milk\neggs")
+        Image.new("RGB", (400, 200), "red").save(skills.KNOWLEDGE / "pic.jpg")
+        before = (skills.KNOWLEDGE / "pic.jpg").read_bytes()
+        self.assertEqual(skills.lend(["list.txt", "pic.jpg", "../settings.json"]), ["attached/list.txt", "attached/pic.jpg"])
+        skills.edit_file("attached/list.txt", "eggs", "bread")
+        self.assertEqual((skills.KNOWLEDGE / "list.txt").read_text(), "milk\neggs")
+        self.assertEqual(skills.lend(["list.txt"]), ["attached/list-2.txt"])  # sent again: the edited copy is kept
+        skills.edit_picture("attached/pic.jpg", rotate=90, crop="0,0,50,100", width=100, grayscale="true", format="png")
+        with Image.open(skills.WORKSPACE / "made/pic-edited.png") as out:
+            self.assertEqual(out.size, (100, 100))
+            r, g, b = out.convert("RGB").getpixel((50, 50))
+            self.assertTrue(r == g == b)
+        self.assertEqual((skills.KNOWLEDGE / "pic.jpg").read_bytes(), before)
+        with self.assertRaises(ValueError):
+            skills.edit_picture("../settings.json")
+        with self.assertRaises(ValueError):
+            skills.edit_picture("attached/pic.jpg", crop="50,0,10,100")
+
+    def test_tools_offered_for_files_and_pictures(self):
+        names = lambda text: {getattr(f, "__name__", "") for f in skills.tools_for(text)}
+        self.assertIn("make_file", names("draw me a flowchart of a coffee shop"))
+        self.assertNotIn("edit_picture", names("rotate it 90 degrees"))  # nothing to rotate
+        skills.ATTACHED[:] = ["pic.jpg"]
+        self.assertIn("edit_picture", names("rotate it 90 degrees"))
+        self.assertEqual(names("hello there"), set())
+
+
+SCRIPT = r"""
+import builtins, sys, types, json
+from types import SimpleNamespace as N
+from pathlib import Path
+seen = []
+def answer(**k):
+    if not k.get("stream"):
+        return N(message=N(content="", tool_calls=None))
+    last = k["messages"][-1]
+    seen.append(last["content"])
+    if last["role"] == "user" and "fix the typo" in last["content"]:
+        call = N(function=N(name="edit_file", arguments={"path": "attached/note.txt", "old_str": "teh", "new_str": "the"}))
+        return iter([N(message=N(content="", tool_calls=[call]))])
+    text = "Fixed." if last["role"] == "tool" else "Sure:\n```mermaid\nflowchart LR\n  A --> B\n```"
+    return iter([N(message=N(content=text, tool_calls=None))])
+class Client:
+    def __init__(self, **k): pass
+    def show(self, m): return N(capabilities=["completion", "tools"], modelinfo={"x.context_length": 32768})
+    def list(self): return N(models=[])
+    chat = staticmethod(answer)
+def module(name, **k):
+    m = types.ModuleType(name); m.__dict__.update(k); sys.modules[name] = m
+module("numpy"); module("ollama", Client=Client)
+module("sounddevice", default=N(device=None), query_devices=lambda kind=None: [] if kind is None else {"hostapi": 0})
+module("faster_whisper", WhisperModel=None); module("openwakeword"); module("openwakeword.vad", VAD=None)
+module("piper_tts", PiperVoice=None, SynthesisConfig=lambda **k: None)
+import skills, robot, mcp_host
+mcp_host.start = lambda: []
+skills.APP = True; skills.SETTINGS.update(listen=False, speak=False); skills.listen_to_app = lambda: None
+skills.allowed = lambda tid, name: True
+skills.KNOWLEDGE.mkdir(exist_ok=True); (skills.KNOWLEDGE / "note.txt").write_text("teh end")
+turns = [("fix the typo", ["note.txt"]), ("draw a flowchart", []), ("thanks", [])]
+def typed(timeout=None):
+    if not turns: raise KeyboardInterrupt
+    return skills._take(turns.pop(0))
+skills.wait_typed = typed
+try: robot.main()
+except KeyboardInterrupt: pass
+print("SEEN", json.dumps(seen))
+"""
+
+
+class Conversation(unittest.TestCase):
+    def test_the_engine_gives_files_back_under_its_answers(self):
+        """The real engine with a scripted model: a sent file is edited, then a diagram is written in an answer."""
+        for d in ("workspace", "knowledge"):
+            shutil.rmtree(APP / d, ignore_errors=True)
+        (APP / "memory.json").unlink(missing_ok=True)
+        done = subprocess.run([sys.executable, "-c", SCRIPT], cwd=APP, capture_output=True, text=True, timeout=60)
+        (APP / "memory.json").unlink(missing_ok=True)
+        lines = done.stdout.splitlines()
+        shown = [json.loads(x[7:])["path"] for x in lines if x.startswith("@@file ")]
+        self.assertEqual(shown, ["attached/note.txt", "made/diagram.mmd", "made/diagram-2.mmd"], done.stdout + done.stderr)
+        self.assertEqual((APP / "workspace/attached/note.txt").read_text(), "the end")
+        self.assertEqual((APP / "knowledge/note.txt").read_text(), "teh end")
+        first = next(i for i, x in enumerate(lines) if x.startswith("@@file "))
+        self.assertLess(first, lines.index("@@end"))  # under the answer it belongs to, before Gizmo is Ready again
+        seen = json.loads(next(x for x in lines if x.startswith("SEEN "))[5:])
+        self.assertIn("[Copies you can change: attached/note.txt]", seen[0])
+        self.assertIn("[Files shown with your last answer: attached/note.txt]", seen[2])  # so "change it" works next
+
+
 class MCP(unittest.TestCase):
     def setUp(self):
         self.settings = (APP / "settings.json").read_text()
@@ -362,6 +480,15 @@ class Server(unittest.TestCase):
         self.assertNotIn("waves", names())
         self.assertEqual(self.post("/api/upload?kind=bg&path=waves.jpg", waves), 200)
         self.assertIn("waves", names())
+
+    def test_files_are_served_only_from_the_workspace(self):
+        (APP / "workspace" / "made").mkdir(parents=True, exist_ok=True)
+        (APP / "workspace" / "made" / "x.html").write_text("<h1>x</h1>")
+        key = {"X-Gizmo": self.token}
+        self.assertEqual(self.get("/api/file?path=made/x.html", key), (200, b"<h1>x</h1>"))
+        self.assertGreaterEqual(self.get("/api/file?path=made/x.html")[0], 400)  # no key
+        for bad in ("../settings.json", "/etc/passwd", "made", "", "nope.txt"):
+            self.assertEqual(self.get("/api/file?path=" + urllib.parse.quote(bad), key)[0], 404, bad)
 
     def test_every_background_loads(self):
         status, body = self.get("/bg/list.json")

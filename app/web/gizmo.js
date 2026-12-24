@@ -69,6 +69,123 @@ function toolCard(ev) {  // a tool Gizmo is using, under the message that asked 
   }
   $('chat').scrollTop = $('chat').scrollHeight;
 }
+// ---------- files Gizmo gives back, shown under its answer ----------
+const TYPES = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml'};
+// Pages here were written by an AI model, maybe from something it read online. They run in a sealed frame: no internet,
+// no reading this window, no key, so a page can't approve Gizmo's tools or send anything out.
+const SEAL = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; `
+  + `style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'">`;
+function sealed(html) {
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-scripts');
+  f.referrerPolicy = 'no-referrer';
+  const url = URL.createObjectURL(new Blob([SEAL + html], {type: 'text/html;charset=utf-8'}));
+  f.onload = () => URL.revokeObjectURL(url);
+  f.src = url;
+  return f;
+}
+let artist, waiting = {}, drawings = 0;  // Mermaid, the diagram library, in a sealed frame of its own; loaded once, when needed
+function drawDiagram(code) {
+  artist ||= (async () => {
+    const lib = await (await fetch('mermaid.min.js')).text();
+    const f = sealed(`<body><script>${lib}</script><script>
+      mermaid.initialize({startOnLoad: false, securityLevel: 'strict', theme: 'neutral'});
+      onmessage = async ({data: {id, code}}) => {
+        try { parent.postMessage({id, svg: (await mermaid.render('d' + id, code)).svg}, '*'); }
+        catch (e) { parent.postMessage({id, error: String(e.message || e).slice(0, 500)}, '*'); }
+      };
+      parent.postMessage({id: 0}, '*');</script>`);
+    f.className = 'artist'; f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
+    const up = new Promise((ok, no) => { waiting[0] = {ok, no}; setTimeout(() => no(new Error('The diagram tool did not start.')), 20000); });
+    addEventListener('message', e => {
+      if (e.source !== f.contentWindow || !waiting[e.data?.id]) return;
+      const {ok, no} = waiting[e.data.id];
+      delete waiting[e.data.id];
+      e.data.error ? no(new Error(e.data.error)) : ok(e.data.svg);
+    });
+    document.body.append(f);
+    await up;
+    return f;
+  })();
+  return artist.then(f => new Promise((ok, no) => {
+    const id = ++drawings;
+    waiting[id] = {ok, no};
+    f.contentWindow.postMessage({id, code}, '*');
+  }));
+}
+function sized(svg) {  // an SVG with no size of its own shows tiny or stretched: take it from its viewBox
+  const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+  if (root.nodeName !== 'svg') throw new Error("This drawing isn't valid SVG.");
+  const [, , w, h] = (root.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+  if (w && h && !(parseFloat(root.getAttribute('width')) && !/%/.test(root.getAttribute('width')))) {
+    root.setAttribute('width', w); root.setAttribute('height', h);
+  }
+  return new Blob([new XMLSerializer().serializeToString(root)], {type: TYPES.svg});
+}
+async function toPng(img) {
+  const c = document.createElement('canvas'), k = Math.min(3, 6000 / Math.max(img.naturalWidth, img.naturalHeight));
+  c.width = img.naturalWidth * k; c.height = img.naturalHeight * k;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(ok => c.toBlob(ok, 'image/png'));
+}
+function saveAs(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+async function fileCard({path, size: bytes}) {
+  const name = path.split('/').pop(), kind = name.split('.').pop().toLowerCase();
+  const card = document.createElement('figure'), head = document.createElement('figcaption'), view = document.createElement('div');
+  const title = document.createElement('b'), chat = $('chat');
+  const button = (text, act) => { const b = document.createElement('button'); b.className = 'quiet'; b.textContent = text; b.onclick = act; head.append(b); };
+  const down = () => { chat.scrollTop = chat.scrollHeight; };
+  EMPTY.hidden = true;
+  card.className = 'given'; view.className = 'view'; title.textContent = name; head.append(title); card.append(head, view);
+  chat.append(card); down();
+  const problem = text => { const p = document.createElement('p'); p.textContent = text; view.append(p); down(); };
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(path), {headers: {'X-Gizmo': KEY}});
+    if (!r.ok) throw new Error((await r.json()).error);
+    const blob = await r.blob();
+    const picture = b => new Promise((ok, no) => {
+      const i = new Image();
+      i.onload = () => { view.append(i); down(); ok(i); };
+      i.onerror = () => no(new Error("This picture can't be shown."));
+      i.alt = name; i.src = URL.createObjectURL(b);
+    });
+    const text = () => blob.text();
+    button('Save', () => saveAs(blob, name));
+    if (kind === 'mmd') {
+      const code = await text();
+      try {
+        const img = await picture(sized(await drawDiagram(code)));
+        head.lastChild.textContent = 'Save picture';
+        head.lastChild.onclick = async () => saveAs(await toPng(img), name.replace(/\.mmd$/, '.png'));
+      } catch (e) {  // small models get the diagram language wrong now and then
+        problem("This diagram has a mistake in it, so it couldn't be drawn.");
+        const pre = document.createElement('pre'); pre.textContent = code; view.append(pre);
+        button('Ask Gizmo to fix it', () => {
+          $('msg').value = `Fix the diagram ${path} and show it again with make_file. The error was: ${e.message}`;
+          $('say').requestSubmit();
+        });
+        down();
+      }
+    } else if (kind === 'svg') await picture(sized(await text()));
+    else if (TYPES[kind]) await picture(new Blob([blob], {type: TYPES[kind]}));
+    else if (kind === 'html' || kind === 'htm') {
+      const page = sealed(await text());
+      page.title = name;
+      button('Full screen', () => page.requestFullscreen());
+      view.append(page); down();
+    } else if (/^(md|txt|csv|json|ics|srt|py|js|css|ts|xml|yml|yaml|log|ps1|sh|bat|java|c|cpp|cs|go|rs|sql)$/.test(kind)) {
+      const all = await text(), pre = document.createElement('pre');
+      pre.textContent = all.length > 20000 ? all.slice(0, 20000) + '\n… Save the file to see the rest.' : all;
+      view.append(pre); down();
+    } else problem(`${bytes < 1e6 ? Math.ceil(bytes / 1e3) + ' KB' : size(bytes)}. Save it to open it.`);
+  } catch (e) { problem(e.message); }
+}
 function mcpStatus(list) {
   $('mcplist').replaceChildren(...list.map(s => {
     const li = document.createElement('li');
@@ -91,6 +208,7 @@ function line(text) {  // one line Gizmo printed
     return;
   }
   if (text.startsWith('@@tool ')) { toolCard(JSON.parse(text.slice(7))); return; }
+  if (text.startsWith('@@file ')) { live = null; fileCard(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@mcp ')) { mcpStatus(JSON.parse(text.slice(6))); return; }
   if (text.startsWith('@@tok ')) {  // a streamed piece of the reply
     live = live || bubble('bot', '');

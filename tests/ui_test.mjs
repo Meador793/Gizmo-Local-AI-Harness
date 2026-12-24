@@ -169,6 +169,25 @@ await p.waitForSelector('.msg.bot:has-text("Conversation saved.")');
 for (let i = 0; i < 50 && !(await isReady()); i++) await p.waitForTimeout(100);
 if (!(await isReady())) throw Error('not Ready after a command: ' + await p.textContent('#status'));
 if (await p.$('.msg[data-pending]')) throw Error('a waiting bubble was left behind');
+// files Gizmo gives back: a drawn diagram, a drawing, a working page and a document, each with Save
+await p.fill('#msg', 'give me files'); await p.press('#msg', 'Enter');
+const given = n => p.locator('.given', {hasText: n});
+await p.waitForFunction(() => [...document.querySelectorAll('.given')].find(c => c.textContent.includes('plan.mmd'))?.querySelector('img')?.naturalWidth > 200, null, {timeout: 60000});
+await given('drawing.svg').locator('img').waitFor();
+if (await given('drawing.svg').locator('img').evaluate(i => i.naturalWidth) !== 200) throw Error('drawing has the wrong size');
+await given('notes.md').locator('pre:has-text("Hello")').waitFor();
+await given('bad.mmd').locator('button:has-text("Ask Gizmo to fix it")').waitFor();
+const [png] = await Promise.all([p.waitForEvent('download'), given('plan.mmd').locator('button', {hasText: 'Save picture'}).click()]);
+if (png.suggestedFilename() !== 'plan.png' || fs.readFileSync(await png.path()).subarray(1, 4).toString() !== 'PNG') throw Error('diagram not saved as a PNG');
+// the page works, but it's sealed off from Gizmo, this window, its key and the internet
+const box = await (await given('page.html').locator('iframe').elementHandle()).contentFrame();
+await box.click('button');
+if (await box.textContent('#n') !== '1') throw Error("the page's own button doesn't work");
+await box.waitForFunction(() => window.got.net);
+const got = await box.evaluate(() => window.got), key = new URL(p.url()).searchParams.get('t');
+if (got.net !== 'blocked' || got.parent !== 'blocked' || got.store !== 'blocked' || got.origin !== 'null') throw Error('page not sealed: ' + JSON.stringify(got));
+if (!key || JSON.stringify(got).includes(key)) throw Error("the page can see Gizmo's key: " + JSON.stringify(got));
+if (process.env.GIZMO_TEST_SHOT) { await given('plan.mmd').scrollIntoViewIfNeeded(); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '1.png'}); await given('page.html').scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '2.png'}); }
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));
@@ -197,5 +216,5 @@ await p.click('#quit');
 await p.waitForFunction(() => document.querySelector('#status').textContent.includes('quit'));
 for (let i = 0; i < 50 && !posts().includes('"model": "qwen3.5:9b", "keep_alive": 0'); i++) await p.waitForTimeout(100);
 if (!posts().includes('"model": "qwen3.5:9b", "keep_alive": 0')) throw Error('model not unloaded on quit: ' + posts());
-if (errors.filter(e => !/EventSource|ERR_CONNECTION|Failed to load resource/.test(e)).length) throw Error('page errors: ' + errors);
+if (errors.filter(e => !/EventSource|ERR_CONNECTION|Failed to load resource|Content Security Policy|document is sandboxed/.test(e)).length) throw Error('page errors: ' + errors);
 console.log('SCREEN TEST PASSED'); await b.close();

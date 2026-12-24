@@ -21,6 +21,29 @@ for line in sys.stdin:
         print("Robot: Conversation saved.", flush=True)
         print("@@end", flush=True)
         continue
+    if "typed" in msg and msg["typed"] == "give me files":  # one of each kind the window can show
+        made = Path("workspace/made")
+        made.mkdir(parents=True, exist_ok=True)
+        files = {
+            "plan.mmd": "flowchart LR\n  A[Wake up] --> B{Coffee?}\n  B -->|yes| C[Work]\n  B -->|no| D[Make coffee]\n  D --> C",
+            "bad.mmd": "flowchart LR\n  A[[[ --> ",
+            "drawing.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><circle cx="100" cy="50" r="40" fill="teal"/></svg>',
+            "notes.md": "# Notes\nHello",
+            # a hostile page: it tries to use Gizmo, read this window, and send something out
+            "page.html": """<!DOCTYPE html><html><body><h1>Counter</h1><button onclick="n.textContent=+n.textContent+1">+</button>
+<b id=n>0</b><script>window.got={ref:document.referrer,base:document.baseURI,here:location.href,origin:origin};
+try{got.parent=parent.document.title}catch(e){got.parent='blocked'}
+try{got.store=String(localStorage.length)}catch(e){got.store='blocked'}
+fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked');</script></body></html>""",
+        }
+        print("You:", msg["typed"], flush=True)
+        print("@@tok " + json.dumps("Here they are."), flush=True)
+        base = "'http://127.0.0.1:%d'" % json.loads(Path(".server.json").read_text())["port"]
+        for name, text in files.items():
+            (made / name).write_text(text.replace("BASE", base))
+            print("@@file " + json.dumps({"path": f"made/{name}", "size": len(text)}), flush=True)
+        print("@@end", flush=True)
+        continue
     if "typed" in msg and "build" in msg["typed"]:
         print("You:", msg["typed"], flush=True)
         print("@@tool " + json.dumps({"id": 1, "name": "write_file", "args": {"path": "index.html", "content": "<h1>Hi</h1>"}, "state": "run"}), flush=True)

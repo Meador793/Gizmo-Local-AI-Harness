@@ -506,6 +506,7 @@ def write_file(path: str, content: str) -> str:
     target = _inside(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
+    _give(target)
     return f"Saved {path} ({len(content)} characters)."
 
 
@@ -526,6 +527,7 @@ def edit_file(path: str, old_str: str, new_str: str) -> str:
             raise ValueError(f"{path} already exists; give old_str to change part of it")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(new_str, encoding="utf-8")
+        _give(target)
         return f"Created {path}."
     text = target.read_text(encoding="utf-8")
     found = text.count(old_str)
@@ -533,7 +535,160 @@ def edit_file(path: str, old_str: str, new_str: str) -> str:
         raise ValueError(f"old_str appears {found} times in {path}; it must appear exactly once. "
                          + ("Read the file again and copy the text exactly." if not found else "Include more lines around it."))
     target.write_text(text.replace(old_str, new_str), encoding="utf-8")
+    _give(target)
     return f"Edited {path}."
+
+
+# ---------- giving files back: shown in the conversation under the answer ----------
+GIVEN = []  # files to show when this answer ends
+LAST = []  # files shown with the answer before, so "make it bigger" has something to change
+MAKES = {".html", ".svg", ".mmd", ".md", ".txt", ".csv", ".json", ".ics", ".srt"}  # nothing that runs on its own
+
+
+def _give(target):
+    path = target.relative_to(WORKSPACE.resolve()).as_posix()
+    GIVEN[:] = [p for p in GIVEN if p != path] + [path]
+    return path
+
+
+def _free(target):
+    """The path itself, or with a number when that name is taken, so nothing is ever overwritten."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    free, n = target, 2
+    while free.exists():
+        free, n = target.with_stem(f"{target.stem}-{n}"), n + 1
+    return free
+
+
+def make_file(name: str, content: str) -> str:
+    """Make a new file and show it to the user in the conversation. Use it for anything better seen than told:
+    a diagram or chart (name.mmd, in Mermaid), a drawing (name.svg), a web page, dashboard, game or small app
+    (name.html, everything in one file, no internet), a document (name.md or name.txt), a table (name.csv).
+
+    Args:
+        name: The file's name with its ending, such as "plan.mmd" or "budget.csv".
+        content: The whole text of the file.
+    """
+    content = content.strip()
+    if fenced := re.fullmatch(r"```\w*\n(.*?)\n?```", content, re.S):  # small models often wrap it in a code block
+        content = fenced[1].strip()
+    stem, kind = Path(name).stem, Path(name).suffix.lower()
+    if not kind or kind == ".mermaid":
+        kind = ".svg" if content.startswith("<svg") else ".html" if content.startswith("<") else ".mmd" if kind else ".md"
+    if kind not in MAKES:
+        raise ValueError(f"make_file can't make {kind} files, only {', '.join(sorted(MAKES))}; use write_file for code")
+    if kind == ".svg" and "xmlns=" not in content:  # needed for an SVG to show as a picture
+        content = content.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    target = _free(_inside("made") / ((re.sub(r"[^\w -]+", "-", stem).strip("- ")[:60] or "file") + kind))
+    target.write_text(content, encoding="utf-8")
+    return f"Made {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+
+
+def show_file(path: str) -> str:
+    """Show the user a file from the workspace folder in the conversation, where they can save it. Use it for a picture,
+    page or document that a command made.
+
+    Args:
+        path: The file's path inside the workspace, such as "site/index.html".
+    """
+    target = _inside(path)
+    if not target.is_file():
+        raise ValueError(f"there is no file {path}")
+    return f"The user sees {_give(target)} under your answer."
+
+
+def edit_picture(path: str, rotate: float = 0, crop: str = "", width: int = 0, height: int = 0,
+                 grayscale: bool = False, brightness: float = 1.0, contrast: float = 1.0, flip: str = "",
+                 format: str = "") -> str:
+    """Make an edited copy of a picture in the workspace folder and show it to the user. The picture itself stays as it is.
+
+    Args:
+        path: The picture's path inside the workspace, such as "attached/photo.jpg".
+        rotate: Degrees to turn it clockwise.
+        crop: The part to keep, as percentages "left,top,right,bottom", such as "0,0,50,100" for the left half.
+        width: New width in pixels. Give only width or only height to keep the proportions.
+        height: New height in pixels.
+        grayscale: True for black and white.
+        brightness: 1 leaves it, 1.3 is brighter, 0.7 is darker.
+        contrast: 1 leaves it, 1.3 is stronger, 0.7 is weaker.
+        flip: "horizontal" to mirror it, or "vertical".
+        format: "png", "jpg" or "webp" to change the kind of file.
+    """
+    from PIL import Image, ImageEnhance, ImageOps
+    source = _inside(path)
+    with Image.open(source) as opened:
+        image = ImageOps.exif_transpose(opened)  # phone photos keep "which way is up" in a note, not the pixels
+        # its color profile, unless the colors are about to be converted and it would no longer fit
+        profile = opened.info.get("icc_profile") if opened.mode in ("RGB", "RGBA", "P") else None
+    if crop:
+        edges = [float(x) for x in re.findall(r"[\d.]+", crop)]
+        if len(edges) != 4 or not (0 <= edges[0] < edges[2] <= 100 and 0 <= edges[1] < edges[3] <= 100):
+            raise ValueError('crop must be percentages "left,top,right,bottom", such as "10,0,90,100"')
+        image = image.crop([round(e / 100 * image.size[i % 2]) for i, e in enumerate(edges)])
+    image = image.convert("RGBA" if image.has_transparency_data else "RGB")
+    if float(rotate) % 360:
+        image = image.rotate(-float(rotate), expand=True, resample=Image.Resampling.BICUBIC)
+    if flip:
+        image = ImageOps.flip(image) if flip.lower().startswith("v") else ImageOps.mirror(image)
+    width, height = int(width), int(height)
+    if width > 0 or height > 0:
+        w, h = image.size
+        size = (width if width > 0 else max(1, round(w * height / h)), height if height > 0 else max(1, round(h * width / w)))
+        if max(size) > 10000:
+            raise ValueError("pictures can be at most 10,000 pixels wide or tall")
+        image = image.resize(size, Image.Resampling.LANCZOS)
+    if str(grayscale).lower() == "true":  # some models send words instead of true and false
+        image = ImageEnhance.Color(image).enhance(0)
+    image = ImageEnhance.Contrast(ImageEnhance.Brightness(image).enhance(float(brightness))).enhance(float(contrast))
+    kind = "." + format.lower().strip(". ").replace("jpeg", "jpg") if format else source.suffix.lower()
+    if kind not in PICTURES:
+        raise ValueError("format must be png, jpg or webp")
+    if kind in (".jpg", ".jpeg"):
+        flat = Image.new("RGB", image.size, "white")  # JPEG has no see-through parts
+        flat.paste(image, mask=image.getchannel("A") if image.mode == "RGBA" else None)
+        image = flat
+    target = _free(_inside("made") / f"{source.stem}-edited{kind}")
+    image.save(target, quality=92, **({"icc_profile": profile} if profile else {}))
+    return f"Made {_give(target)}, {image.width} by {image.height} pixels. The user sees it under your answer."
+
+
+def lend(names):
+    """Copy the files sent with a message into the workspace, so Gizmo edits copies and never the user's originals."""
+    import shutil
+    paths = []
+    for name in names:
+        source = KNOWLEDGE / Path(name).name
+        target = _inside("attached") / source.name
+        if not source.is_file():
+            continue
+        if not (target.is_file() and target.read_bytes() == source.read_bytes()):  # the same file again: no second copy
+            target = _free(target)
+            shutil.copyfile(source, target)
+        paths.append(target.relative_to(WORKSPACE.resolve()).as_posix())
+    return paths
+
+
+def found_in(text):
+    """A diagram, drawing or page a model wrote in its answer instead of calling make_file: show that too."""
+    for kind, body in re.findall(r"```(\w*)[ \t]*\n(.*?)```", text, re.S):
+        start = body.strip().lower()
+        name = ("diagram.mmd" if kind.lower() == "mermaid" else "drawing.svg" if start.startswith("<svg") else
+                "page.html" if start.startswith(("<!doctype html", "<html")) else "")
+        if name:
+            make_file(name, body)
+
+
+def hand_over(text=""):
+    """The answer is done: show its files in the app. Returns their paths."""
+    if not GIVEN:
+        found_in(text)
+    paths, GIVEN[:] = list(GIVEN), []
+    if paths:
+        LAST[:] = paths[-6:]
+    if APP:
+        for path in paths[-6:]:  # shortcut: the newest 6; a big project's other files are in the workspace folder
+            print("@@file " + json.dumps({"path": path, "size": _inside(path).stat().st_size}), flush=True)
+    return paths
 
 
 def run_command(command: str) -> str:
@@ -619,7 +774,10 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
           (r"\b(files?|notes?|documents?|pdfs?|pictures?|photos?|receipts?|look up|find)\b", ["search_knowledge"]),
           (r"\b(build|code|coding|program|script|apps?|website|html|css|python|javascript|project|folders?|workspace|"
            r"write|create|make|run|command|terminal|install|compile|debug|fix|edit|files?)\b",
-           ["list_files", "read_file", "edit_file", "write_file", "run_command"]),
+           ["list_files", "read_file", "edit_file", "write_file", "run_command", "show_file", "make_file"]),
+          (r"\b(diagrams?|flow ?charts?|charts?|graphs?|plot|mind ?maps?|timelines?|org chart|draw|drawing|sketch|"
+           r"illustrat\w*|image|picture|svg|icon|logo|tables?|csv|spreadsheet|documents?|report|page|dashboard|"
+           r"artifacts?|mock ?up|game|quiz|calculator|visuali[sz]e|export|download|show me|give me)\b", ["make_file", "show_file"]),
           (r"\b(drive|forward|backward|turn|move)\b", ["drive"]),
           # a correction, or a task worth keeping: Gizmo may save what it learned
           (r"\b(no|wrong|incorrect|not what|don'?t|do not|never|always|remember|next time|instead|stop|mistake|"
@@ -631,7 +789,16 @@ def tools_for(text):
     import mcp_host
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
-        names |= {"list_files", "read_file", "edit_file", "write_file", "run_command"}
+        names |= {"list_files", "read_file", "edit_file", "write_file", "run_command", "make_file", "show_file"}
+    here = ATTACHED + LAST  # files sent with this message or shown with the last answer: it may be about changing them
+    if here and re.search(r"\b(edit\w*|chang\w*|fix|rewrite|revise|improve|correct|translat\w*|convert|shorten|proofread|"
+                          r"update|add|remove|delete|replace|clean|sort|format|rename|bigger|smaller|version|redo|instead)\b",
+                          text, re.I):
+        names |= {"read_file", "edit_file", "make_file", "show_file"}
+    if any(Path(n).suffix.lower() in PICTURES for n in here) and re.search(
+            r"\b(edit\w*|chang\w*|crop\w*|rotat\w*|turn|flip|mirror|resi[sz]e|bigger|smaller|larger|shrink|scale|bright\w*|"
+            r"dark\w*|light\w*|contrast|gr[ae]y\w*|black and white|convert|png|jpe?g|webp|cut|trim|upside)\b", text, re.I):
+        names |= {"edit_picture"}
     if any(_words(text) & _words(f"{name} {desc}") for name, desc in skill_list()):
         names.add("use_skill")
     words = _words(text)
@@ -655,7 +822,8 @@ def tools_for(text):
 
 
 TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill,
-          list_files, read_file, edit_file, write_file, run_command, learn_lesson, save_skill]
+          list_files, read_file, edit_file, write_file, make_file, show_file, edit_picture, run_command,
+          learn_lesson, save_skill]
          + ([drive] if SETTINGS.get("car") else []))
 
 

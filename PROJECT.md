@@ -33,7 +33,8 @@ docs/gizmo.jpg    README screenshot
 ## Rules that must not break
 - The public repo never holds the owner's city, tokens or keys (`app/settings.json` city is `""`).
 - Risky tools (`write_file`, `edit_file`, `run_command`, `learn_lesson`, `save_skill`, every MCP tool) ask before running.
-- File tools stay inside the workspace folder.
+- File tools stay inside the workspace folder. `make_file` and `edit_picture` don't ask first, so they must never overwrite a file or make anything that runs.
+- Model-written pages and Mermaid run only through `sealed()` in gizmo.js (sandboxed blob frame, CSP blocks all network). Never add allow-same-origin or serve them from Gizmo's own address: a page could then approve Gizmo's tools.
 - The Windows zip contains no installer script (.ps1/.cmd); Windows installs with the one-line command.
 - Closing the window quits Gizmo and unloads the model from Ollama.
 - Outbound traffic uses strict TLS (1.2 minimum, `skills.TLS`).
@@ -48,6 +49,8 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Answers can carry files: `make_file` (mmd, svg, html, md, txt, csv, json, ics, srt), `show_file`, `edit_picture` (Pillow). `hand_over()` prints `@@file {path,size}` before `@@end`; gizmo.js `fileCard` shows them. Fenced mermaid/svg/html in an answer counts too.
+- Files sent with a message are copied to workspace/attached; edits go to the copy.
 - Status line returns to Ready after every message, command or error, and a few seconds after any notice.
 - Pictures are read only when sent with a message, never at startup (old screenshots were re-read on every start).
 - Attachments are per message (up to 15), shown in the sent bubble; a model that sees gets pictures directly; otherwise the smallest vision model reads them (900 s timeout); 👁 badge for vision models.
@@ -65,6 +68,8 @@ If a test fails, paste its output into the chat.
 - Automated tests and GitHub Actions; this file.
 
 **Next up**
+- Word, Excel and PowerPoint files can't be attached or made yet (csv and md work).
+- Image generation: Ollama removed it in 0.32.6; add a tool when it returns.
 - Context size is estimated from model info and RAM (robot.fitting_context); hybrid and MoE models use less memory than the estimate, so it is cautious for them.
 - Confirm on a real Windows PC that the one-line installer runs without a Defender warning.
 - Report false alarms to Microsoft (microsoft.com/wdsi/filesubmission) after each release if Defender flags anything.

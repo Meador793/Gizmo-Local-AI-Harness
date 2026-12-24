@@ -306,6 +306,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"names": backgrounds()})
         if PHOTO.fullmatch(path[4:]) and path.startswith("/bg/") and (WEB / path[1:]).exists():
             return self.send(200, (WEB / path[1:]).read_bytes(), "image/jpeg")
+        if path == "/mermaid.min.js":  # draws Gizmo's diagrams, kept here so it works offline
+            return self.send(200, (WEB / "mermaid.min.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path == "/api/file":  # a file Gizmo shows in the conversation: only from its workspace folder
+            root = Path(load_settings().get("workspace") or HERE / "workspace").expanduser().resolve()
+            f = (root / query.get("path", [""])[0]).resolve()
+            if root not in f.parents or not f.is_file():
+                return self.send(404, {"error": "That file isn't there any more."})
+            return self.send(200, f.read_bytes(), "application/octet-stream")  # never run as a page of Gizmo's own
         if path == "/api/ping":
             return self.send(200, {"ok": True})
         if path == "/api/state":

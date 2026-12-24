@@ -43,6 +43,16 @@ main.closed{grid-template-columns:minmax(0,1fr) minmax(0,280px)}
 main.nohist{grid-template-columns:minmax(0,360px) minmax(0,1fr)}
 main.closed.nohist{grid-template-columns:minmax(0,1fr)}
 main.nohist #history{display:none}
+.given{align-self:flex-start;margin:0;width:min(760px,92%);background:#fff;color:#1c2b2b;border-radius:14px;overflow:hidden;text-shadow:none;flex:none}
+.given figcaption{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 8px 8px 14px;font-size:14px}
+.given b{flex:1;min-width:8em;font-weight:600;overflow-wrap:anywhere}
+.given button.quiet{min-height:40px;padding:4px 14px;font-size:14px;color:#0f3d3e;border-color:#0f3d3e}
+.given .view{border-top:1px solid #d5dedd}
+.given img{display:block;max-width:100%;max-height:60vh;margin:0 auto}
+.given iframe{display:block;width:100%;height:min(520px,60vh);border:0;background:#fff}
+.given pre{margin:0;padding:12px 14px;max-height:22em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Consolas,monospace}
+.given p{margin:0;padding:12px 14px;font-size:14px}
+.artist{position:fixed;left:-3000px;top:0;width:1200px;height:900px;border:0}
 .tool{align-self:flex-start;max-width:80%;border:1px solid rgba(255,255,255,.55);border-radius:12px;padding:8px 12px;font-size:15px}
 .tool b{font-weight:600}
 .tool pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:12em;overflow:auto}
@@ -198,7 +208,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
     <div id="chat" aria-live="polite">
       <div id="empty">
         <svg viewBox="0 0 120 120" aria-hidden="true"><rect x="14" y="26" width="92" height="76" rx="26" fill="#0f3d3e"/><rect x="56" y="8" width="8" height="20" rx="4" fill="#0f3d3e"/><circle cx="60" cy="8" r="8" fill="#ff6b4a"/><circle cx="42" cy="58" r="10" fill="#fff"/><circle cx="78" cy="58" r="10" fill="#fff"/><path d="M40 80q20 14 40 0" stroke="#ff6b4a" stroke-width="7" fill="none" stroke-linecap="round"/></svg>
-        <p>Type below, or say <b>"Hey Gizmo, tell me a joke."</b> Drop files here to put them in the conversation.</p>
+        <p>Type below, or say <b>"Hey Gizmo, tell me a joke."</b> Ask for a diagram, a page or a file, or drop files here.</p>
       </div>
     </div>
     <div id="ctx" aria-label="Files in the conversation"></div>

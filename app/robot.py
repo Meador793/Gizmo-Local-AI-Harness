@@ -252,7 +252,11 @@ def main():
                        "cite it in APA style: (Author, Year) in the text and a References list at the end. When the user "
                        "corrects you, or something fails and you work out a fix, save one short lesson with learn_lesson "
                        "so you do better from now on. After a task you might be asked to do again, offer to save its "
-                       "steps with save_skill.")
+                       "steps with save_skill."
+                       "\nYou can answer with more than words. make_file shows the user a diagram or chart (Mermaid), a "
+                       "drawing (SVG), a working web page, a document or a table, right in the conversation; edit_picture "
+                       "gives back an edited copy of a picture. Files the user sends are copied to attached/: change the "
+                       "copy there, and the user gets the new version. You can't make photos.")
     agent = bool(skills.SETTINGS.get("agent"))
     if agent:  # the loop from "How to Build an Agent": act, look at the result, act again, until the task is done
         system += ("\nAgent mode is on: treat each request as a task. Look before you change anything (list_files, "
@@ -375,6 +379,8 @@ def main():
         A brain that sees gets the pictures themselves (one step, and it sees every detail); otherwise they're read
         into words first by a model that can see. Later turns keep the words, not the pictures."""
         names, skills.ATTACHED[:] = list(skills.ATTACHED), []  # they belong to this message only
+        if skills.LAST:  # said here, not in Gizmo's own words, or a small model learns to write it instead of doing it
+            text += f"\n\n[Files shown with your last answer: {', '.join(skills.LAST)}]"
         if not names:
             return text, []
         pictures = [n for n in names if Path(n).suffix.lower() in skills.PICTURES] if "vision" in caps else []
@@ -384,7 +390,8 @@ def main():
         files = skills.attached_text(limit=context) if skills.ATTACHED else ""  # up to a quarter of the context
         skills.ATTACHED.clear()
         parts = [text] + ([f"[Files sent with this message]\n{files}\n[End of files]"] if files else []) \
-            + ([f"[Pictures sent with this message: {', '.join(pictures)}]"] if pictures else [])
+            + ([f"[Pictures sent with this message: {', '.join(pictures)}]"] if pictures else []) \
+            + [f"[Copies you can change: {', '.join(skills.lend(names))}]"]
         return "\n\n".join(parts), [skills.KNOWLEDGE / n for n in pictures]  # text first: saved lists show it
 
     def reply(text):
@@ -446,6 +453,9 @@ def main():
         else:  # still working when the steps ran out: say so instead of stopping silently
             say(f"I stopped after {steps} steps. Say keep going to continue.")
             said.append(f"(Stopped after {steps} steps.)")
+        if skills.hand_over("".join(parts)) and not said:
+            say("Here you go.")
+            said.append("Here you go.")
         if skills.APP:
             print("@@end", flush=True)
         if not said:

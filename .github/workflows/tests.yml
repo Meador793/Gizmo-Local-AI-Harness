@@ -11,7 +11,7 @@ jobs:
         with: { python-version: "3.13" }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: pip install ollama==0.6.5 mcp==2.4.0 pypdf==7.4.0 send2trash==1.8.3
+      - run: pip install ollama==0.6.5 mcp==2.4.0 pypdf==7.4.0 pillow==13.0.0 send2trash==1.8.3
       - run: npm install && npx playwright install --with-deps chromium
         working-directory: tests
       - run: python tests/run_tests.py
