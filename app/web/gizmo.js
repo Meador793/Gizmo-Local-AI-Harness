@@ -93,8 +93,10 @@ function line(text) {  // one line Gizmo printed
     $('chat').scrollTop = $('chat').scrollHeight;
   } else if (text === '@@end') { live = null; ready(); }
   else if (text.startsWith('Loading: ')) say('Loading ' + text.slice(9));
+  else if (text.startsWith('Reading ')) say(text);  // a picture being read: it can take a moment
   else if (text.startsWith('You: ')) {  // show at once that Gizmo heard, before its first word
-    bubble('you', text.slice(5));
+    const b = bubble('you', text.slice(5)), mine = sent.findIndex(m => m.text === text.slice(5));
+    if (mine >= 0) { const [m] = sent.splice(mine, 1); if (m.files.length) filesIn(b, m.files); }
     if (live?.dataset.pending !== undefined) live.remove();
     live = bubble('bot', '…'); live.dataset.pending = '';
     say('Gizmo is answering…');
@@ -117,10 +119,16 @@ function listen() {
 }
 $('say').onsubmit = async e => {
   e.preventDefault();
-  const text = $('msg').value.trim();
+  const files = [...attached], text = $('msg').value.trim() || (files.length ? 'Take a look at this.' : '');
   if (!text) return;
-  try { await api('say', {text}); $('msg').value = ''; }
-  catch { say('Gizmo is still starting. Try again in a moment.'); }
+  const mine = {text, files};
+  sent.push(mine);  // before sending: Gizmo's echo of the message can arrive before the reply to this request
+  try {
+    await api('say', {text, files});
+    $('msg').value = '';
+    attached = []; chips(); refresh();
+  }
+  catch { sent.splice(sent.indexOf(mine), 1); say('Gizmo is still starting. Try again in a moment.'); }
 };
 
 // ---------- settings ----------
@@ -138,7 +146,8 @@ async function refresh(again) {
   let model = s.model;
   if (!names.includes(model)) model = names.find(n => /qwen.*:4b/.test(n)) || names.find(n => n.startsWith('qwen')) || names[0];
   fill('model', names, model);
-  for (const o of $('model').options) if ((st.tools_models || []).includes(o.value)) o.textContent = o.value + '  🔨';
+  for (const o of $('model').options)  // 🔨 uses tools, 👁 sees pictures
+    o.textContent = o.value + ((st.tools_models || []).includes(o.value) ? '  🔨' : '') + ((st.vision_models || []).includes(o.value) ? '  👁' : '');
   $('city').value = s.city || '';
   $('workspace').value = s.workspace || '';
   $('apify').value = s.apify_token || '';
@@ -154,7 +163,6 @@ async function refresh(again) {
   $('listen').checked = s.listen !== false;
   $('nollama').hidden = st.models !== null;
   $('pick').hidden = $('history').hidden = $('kcard').hidden = $('tcard').hidden = $('lcard').hidden = false;
-  attached = s.attached || [];
   lists(st);
   if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
 }
@@ -213,7 +221,7 @@ function lists(st) {
   for (const n of st.knowledge) {
     const on = attached.includes(n);
     row('klist', n, [[on ? 'Attached' : 'Attach', () => setAttached(on ? attached.filter(a => a !== n) : [...attached, n]),
-      on ? `Take ${n} out of the conversation` : `Attach ${n} to the conversation`, on],
+      on ? `Don't send ${n}` : `Send ${n} with your next message`, on],
     ['Delete', () => remove('knowledge', n, n), `Delete ${n}`]]);
   }
   if (!st.knowledge.length) none('klist', 'No files or pictures yet.');
@@ -224,15 +232,28 @@ async function setPin(name, pinned) {
   catch (e) { say("Couldn't change that pin."); log(e.message + '\n'); }
   refresh();
 }
-async function setAttached(names) {
-  attached = (await api('attach', {names})).attached;
-  refresh();
+const MAX_FILES = 15;  // files and pictures sent with one message
+const sent = [], thumbs = {};  // messages on their way, and pictures of files added in this window
+function setAttached(names) {  // waiting above the box, to go out with the next message
+  names = [...new Set(names)];
+  if (names.length > MAX_FILES) say(`Up to ${MAX_FILES} files go with one message; the first ${MAX_FILES} will be sent.`);
+  attached = names.slice(0, MAX_FILES);
+  chips(); refresh();
+}
+function filesIn(bubbleEl, names) {  // the files a message was sent with, shown in its bubble
+  const box = document.createElement('div');
+  box.className = 'files';
+  for (const n of names) {
+    if (thumbs[n]) { const i = new Image(); i.src = thumbs[n]; i.alt = n; i.title = n; box.append(i); }
+    else { const c = document.createElement('span'); c.className = 'chip'; c.textContent = n; box.append(c); }
+  }
+  bubbleEl.append(box);
 }
 function chips() {
   $('ctx').replaceChildren(...attached.map(n => {
     const c = document.createElement('span'), x = document.createElement('button');
     c.className = 'chip'; c.append(n);
-    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', `Take ${n} out of the conversation`);
+    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', `Don't send ${n}`);
     x.onclick = () => setAttached(attached.filter(a => a !== n));
     c.append(x); return c;
   }));
@@ -294,15 +315,15 @@ const KINDS = /\.(txt|md|csv|json|pdf|png|jpe?g|webp)$/i;
 const addKnowledge = (files, attach) => work('those files', async () => {
   let ok = files.filter(f => KINDS.test(f.rel) && f.file.size < 200e6);
   if (!ok.length) { say('Gizmo reads text, Markdown, CSV, JSON, PDF, PNG, JPG and WebP files.'); return; }
-  const MAX = 15;  // attached to the conversation at once (the server keeps the newest 15 as well)
-  if (attach && ok.length > MAX) { ok = ok.slice(0, MAX); say(`Attaching the first ${MAX}: that's the most at once.`); }
+  if (attach && ok.length > MAX_FILES) { ok = ok.slice(0, MAX_FILES); say(`Adding the first ${MAX_FILES}: that's the most for one message.`); }
   const names = [];
   for (const [i, f] of ok.entries()) {
     say(`Adding ${i + 1} of ${ok.length}…`);
     names.push((await upload('knowledge', f.rel.split('/').pop(), f.file)).name);
   }
-  if (attach) await setAttached([...new Set([...attached.filter(a => !names.includes(a)), ...names])].slice(-MAX)); else refresh();
-  say(attach ? `Attached ${names.length} file${names.length > 1 ? 's' : ''} to the conversation.`
+  ok.forEach((f, i) => { if (/^image\//.test(f.file.type)) thumbs[names[i]] = URL.createObjectURL(f.file); });
+  if (attach) setAttached([...attached, ...names]); else refresh();
+  say(attach ? `Added ${names.length} file${names.length > 1 ? 's' : ''} to your next message.`
     : `Added ${names.length} item${names.length > 1 ? 's' : ''}. Gizmo reads pictures and PDFs when it restarts.`);
 });
 const addSkills = files => work('that skill', async () => {

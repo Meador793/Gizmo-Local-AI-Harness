@@ -23,11 +23,11 @@ for line in sys.stdin:
         continue
     if "typed" in msg:
         print("You:", msg["typed"], flush=True)
+        if msg.get("files"):
+            print("Files:", json.dumps(msg["files"]), flush=True)
         for t in ["Hi ", "there! ", "I'm Gizmo."]:
             time.sleep(0.15); print("@@tok " + json.dumps(t), flush=True)
         print("Timing: 1.2 s in all. Read 40 new tokens in 0.4 s, wrote 6 at 9.0 a second.", flush=True)
         print("@@end", flush=True)
         history += [{"role": "user", "content": msg["typed"]}, {"role": "assistant", "content": "Hi there! I'm Gizmo."}]
         Path("memory.json").write_text(json.dumps(history))
-    elif "attached" in msg:
-        print("attached now:", msg["attached"], flush=True)

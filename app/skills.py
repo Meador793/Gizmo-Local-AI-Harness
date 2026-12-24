@@ -206,16 +206,14 @@ _listening = False
 
 
 def _read_app():
-    """Each line from the app is JSON: a reply, {"typed": text} or {"attached": [file names]}."""
+    """Each line from the app is JSON: a reply, or {"typed": text, "files": [names sent with it]}."""
     for line in sys.stdin:
         try:
             msg = json.loads(line)
         except ValueError:
             continue
         if isinstance(msg, dict) and "typed" in msg:
-            _typed.put(str(msg["typed"]))
-        elif isinstance(msg, dict) and "attached" in msg:
-            ATTACHED[:] = [str(n) for n in msg["attached"]]
+            _typed.put((str(msg["typed"]), [str(n) for n in msg.get("files", [])][:15]))
         elif isinstance(msg, dict) and isinstance(msg.get("answer"), dict):
             _answers.put(msg["answer"])
 
@@ -227,10 +225,17 @@ def listen_to_app():
         threading.Thread(target=_read_app, daemon=True).start()
 
 
+def _take(item):
+    """A typed message's text; the files sent with it become ATTACHED, for this message only."""
+    text, files = item if isinstance(item, tuple) else (item, [])
+    ATTACHED[:] = files
+    return text
+
+
 def wait_typed(timeout=None):
     """Wait for a message typed in the app ("" after the timeout)."""
     try:
-        return _typed.get(timeout=timeout)
+        return _take(_typed.get(timeout=timeout))
     except queue.Empty:
         return ""
 
@@ -238,7 +243,7 @@ def wait_typed(timeout=None):
 def typed():
     """A message typed in the app, or None."""
     try:
-        return _typed.get_nowait()
+        return _take(_typed.get_nowait())
     except queue.Empty:
         return None
 
@@ -303,7 +308,7 @@ def search_knowledge(query: str) -> str:
     return "\n\n".join(hits) or "Nothing in the user's files matches that."
 
 
-ATTACHED = list(SETTINGS.get("attached", []))  # knowledge files kept in the conversation
+ATTACHED = []  # the files and pictures sent with the message being answered
 
 
 def attached_text(limit=24000):

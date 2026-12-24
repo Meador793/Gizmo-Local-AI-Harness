@@ -184,7 +184,7 @@ def devices(refresh=False):
     return _devices
 
 
-MAX_ATTACHED = 15  # files and pictures in the conversation at once
+MAX_ATTACHED = 15  # files and pictures sent with one message
 PHOTO = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.jpg")  # background file names: lowercase words joined by dashes
 
 
@@ -217,12 +217,10 @@ def trash(path):
 
 def state(refresh=False):
     s = load_settings()
-    have = listing("knowledge")
-    s["attached"] = [n for n in s.get("attached", []) if n in have]
     return {"settings": s, "devices": devices(refresh), "models": models(), "running": bool(proc and proc.poll() is None),
             "saved": [{"name": n, "first": first_line(n)} for n in listing("saved")],
             "pinned": [n for n in s.get("pinned", []) if (FOLDERS["saved"] / n).exists()],
-            "skills": listing("skills"), "knowledge": have, "tools_models": tool_models(),
+            "skills": listing("skills"), "knowledge": listing("knowledge"), "tools_models": tool_models(), "vision_models": vision_models(),
             "mcp": (HERE / "mcp.json").read_text(encoding="utf-8") if (HERE / "mcp.json").exists() else "",
             "lessons": lessons_page()}
 
@@ -235,18 +233,26 @@ def lessons_page():
 _tool_models = {}
 
 
-def tool_models():
-    """The models trained to use tools (Ollama's "tools" capability, like LM Studio's hammer badge)."""
+def capabilities():
+    """What each model can do, from Ollama: "tools" (LM Studio's hammer badge), "vision" (it sees pictures)."""
     for name in models() or []:
         if name not in _tool_models:
             try:
                 request = urllib.request.Request(OLLAMA + "/api/show", json.dumps({"model": name}).encode(),
                                                  {"Content-Type": "application/json"})
                 with urllib.request.urlopen(request, timeout=10) as r:
-                    _tool_models[name] = "tools" in (json.load(r).get("capabilities") or [])
+                    _tool_models[name] = set(json.load(r).get("capabilities") or [])
             except Exception:
                 continue  # ask again next time
-    return sorted(n for n, ok in _tool_models.items() if ok)
+    return _tool_models
+
+
+def tool_models():
+    return sorted(n for n, caps in capabilities().items() if "tools" in caps)
+
+
+def vision_models():
+    return sorted(n for n, caps in capabilities().items() if "vision" in caps)
 
 
 def first_line(name):
@@ -348,7 +354,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.upload(query)
         msg = self.body()
         if path == "/api/say":
-            return self.send(200 if tell({"typed": str(msg.get("text", ""))[:4000]}) else 409, {})
+            have = listing("knowledge")  # files and pictures sent with this message only, up to 15
+            files = [n for n in msg.get("files", []) if n in have][:MAX_ATTACHED]
+            return self.send(200 if tell({"typed": str(msg.get("text", ""))[:4000], "files": files}) else 409, {})
         if path == "/api/settings":
             old = load_settings().get("model")
             save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think", "agent",
@@ -363,11 +371,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/restart":
             threading.Thread(target=restart, daemon=True).start()
             return self.send(200, {})
-        if path == "/api/attach":
-            names = [n for n in msg.get("names", []) if n in listing("knowledge")][-MAX_ATTACHED:]  # the newest ones
-            save_settings({"attached": names})
-            tell({"attached": names})
-            return self.send(200, {"attached": names})
         if path == "/api/save":
             if not save_conversation():
                 return self.send(409, {"error": "There is nothing to save yet."})
@@ -429,9 +432,6 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings({"pinned": [n for n in load_settings().get("pinned", []) if n != name]})
             if kind == "knowledge":
                 (FOLDERS["knowledge"] / ".read" / f"{name}.txt").unlink(missing_ok=True)
-                attached = [n for n in load_settings().get("attached", []) if n != name]
-                save_settings({"attached": attached})
-                tell({"attached": attached})
             return self.send(200, {})
         if path == "/api/import-model":
             return self.import_model(safe(msg.get("name", "")).lower(), msg.get("from", "gguf"))

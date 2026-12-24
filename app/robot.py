@@ -205,30 +205,34 @@ def main():
     no_think = {"think": bool(skills.SETTINGS.get("think"))} if "thinking" in caps else {}
 
     def seeing_model():
-        """The brain if it can see pictures, otherwise any installed model that can (Gemma, LLaVA, Muse Glimmer...)."""
+        """The brain if it can see pictures, otherwise the smallest installed model that can (Gemma, LLaVA...),
+        since loading a big one just to read a screenshot takes minutes."""
         if "vision" in caps:
             return MODEL
+        seeing = []
         for m in brain.list().models:
             try:
                 if "vision" in (brain.show(m.model).capabilities or []):
-                    return m.model
+                    seeing.append((m.size or 0, m.model))
             except Exception:
                 continue
-        return None
+        return min(seeing)[1] if seeing else None
+
+    # reading a picture can mean loading another model first, which takes much longer than a normal reply
+    patient = ollama.Client(host=skills.SETTINGS.get("brain") or None, timeout=900)
 
     def describe(path):
         eyes = seeing_model()
         if not eyes:
-            print(f"Skipped {path.name}: no installed model can see pictures. Add one, such as qwen3.5, gemma3 or "
-                  "muse-glimmer-1.5.")
+            say(f"I couldn't read {path.name}: none of your models can see pictures. Add one that can, for example "
+                "with this in PowerShell or Terminal: ollama pull gemma3:4b")
             return None
-        if eyes != MODEL:
-            print(f"Reading {path.name} with {eyes}, since {MODEL} can't see pictures.")
+        print(f"Reading {path.name} with {eyes}…" if eyes != MODEL else f"Reading {path.name}…")
         ask = ("Write out all the text in this picture exactly, then describe what it shows in detail: what is on the "
                "screen, what is highlighted or selected, and any errors or warnings.")
-        return brain.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
-                          keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
-                          **(no_think if eyes == MODEL else {})).message.content
+        return patient.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
+                            keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
+                            **(no_think if eyes == MODEL else {})).message.content
 
     skills.prepare_knowledge(describe)
 
@@ -265,10 +269,7 @@ def main():
 
     def request(text=""):
         """The instructions and options for a turn. Without tools they stay the same, so Ollama reuses its reading."""
-        if text and skills.ATTACHED:  # a picture pasted or attached just now is read before the answer
-            skills.prepare_knowledge(describe)
-        files = skills.attached_text(limit=context)  # attached files may use up to a quarter of the context (4 letters a token)
-        prompt = system + (f"\nThe user attached these files. Use them when they help:\n{files}" if files else "")
+        prompt = system
         if text:  # the user's reply shows how the lessons used last time did; then pick the ones that fit this message
             lessons.score(used_lessons, text)
             learned, used_lessons[:] = lessons.for_message(text)
@@ -369,9 +370,28 @@ def main():
             kept.append(m)
         return kept[::-1]
 
+    def with_files(text):
+        """The message with the files and pictures sent with it, and the pictures to show the brain directly.
+        A brain that sees gets the pictures themselves (one step, and it sees every detail); otherwise they're read
+        into words first by a model that can see. Later turns keep the words, not the pictures."""
+        names, skills.ATTACHED[:] = list(skills.ATTACHED), []  # they belong to this message only
+        if not names:
+            return text, []
+        pictures = [n for n in names if Path(n).suffix.lower() in skills.PICTURES] if "vision" in caps else []
+        skills.ATTACHED[:] = [n for n in names if n not in pictures]
+        if skills.ATTACHED:
+            skills.prepare_knowledge(describe)
+        files = skills.attached_text(limit=context) if skills.ATTACHED else ""  # up to a quarter of the context
+        skills.ATTACHED.clear()
+        parts = [text] + ([f"[Files sent with this message]\n{files}\n[End of files]"] if files else []) \
+            + ([f"[Pictures sent with this message: {', '.join(pictures)}]"] if pictures else [])
+        return "\n\n".join(parts), [skills.KNOWLEDGE / n for n in pictures]  # text first: saved lists show it
+
     def reply(text):
         prompt, extra = request(text)
-        messages = [{"role": "system", "content": prompt}, *earlier(prompt, text), {"role": "user", "content": text}]
+        text, pictures = with_files(text)
+        messages = [{"role": "system", "content": prompt}, *earlier(prompt, text),
+                    {"role": "user", "content": text, **({"images": pictures} if pictures else {})}]
         said, worked = [], 0
         steps = 50 if agent else 25
         for _ in range(steps):  # tool calls, then the answer: building something can take many steps

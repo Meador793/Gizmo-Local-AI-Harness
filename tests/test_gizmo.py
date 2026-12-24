@@ -273,6 +273,8 @@ class Server(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        if getattr(cls, "events", None):
+            cls.events.close()
         for p in (cls.server, cls.ollama):
             p.kill()
             p.wait()
@@ -314,15 +316,18 @@ class Server(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("saved", json.loads(body))
 
-    def test_up_to_15_attachments_newest_kept(self):
+    def test_up_to_15_files_go_with_one_message(self):
         names = [f"note-{i:02}.txt" for i in range(20)]
         for n in names:
             self.assertEqual(self.post(f"/api/upload?kind=knowledge&path={n}", b"hi"), 200)
-        request = urllib.request.Request(self.base + "/api/attach", data=json.dumps({"names": names}).encode(),
-                                         headers={"X-Gizmo": self.token, "Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=10) as r:
-            self.assertEqual(json.loads(r.read())["attached"], names[-15:])
-        self.post("/api/attach", {"names": []})
+        events = urllib.request.urlopen(f"{self.base}/api/events?t={self.token}", timeout=10)
+        self.assertEqual(self.post("/api/say", {"text": "read these", "files": names + ["not-there.txt"]}), 200)
+        for _ in range(200):  # the stand-in engine reports the files it was given
+            line = events.readline().decode()
+            if line.startswith("data: Files:"):
+                break
+        type(self).events = events  # left open: Gizmo quits once its last window closes (closed in tearDownClass)
+        self.assertEqual(json.loads(line[len("data: Files:"):]), names[:15])
 
     def test_backgrounds_can_be_added_and_deleted(self):
         names = lambda: json.loads(self.get("/bg/list.json")[1])["names"]

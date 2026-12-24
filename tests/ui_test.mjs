@@ -20,8 +20,14 @@ console.log('streamed:', JSON.stringify(midway), '->', await p.textContent('.msg
 // files: add, attach, chip
 await p.setInputFiles('#kfile', {name: 'wifi notes.txt', mimeType: 'text/plain', buffer: Buffer.from('guest wifi BlueFalcon77')});
 await p.waitForSelector('#klist li:has-text("wifi notes.txt")');
-await p.click('#klist button[aria-label="Attach wifi notes.txt to the conversation"]');
+await p.click('#klist button[aria-label="Send wifi notes.txt with your next message"]');
 await p.waitForSelector('#ctx .chip:has-text("wifi notes.txt")');
+// the file goes with that one message, shows in its bubble, and leaves the box
+await p.waitForFunction(() => !document.querySelector('#msg').disabled);
+await p.fill('#msg', 'check my notes'); await p.press('#msg', 'Enter');
+await p.waitForSelector('.msg.you:has-text("check my notes") .files .chip:has-text("wifi notes.txt")');
+if (await p.$('#ctx .chip')) throw Error('file still waiting after it was sent');
+await p.waitForSelector(".msg.bot:last-of-type:has-text(\"I'm Gizmo.\")");
 // skills
 await p.setInputFiles('#skillfile', {name: 'SKILL.md', mimeType: 'text/markdown', buffer: Buffer.from('---\nname: Pirate Talk\ndescription: talk like a pirate\n---\nSay arr.')});
 await p.waitForSelector('#skilllist li:has-text("pirate-talk")');
@@ -57,10 +63,10 @@ await p.waitForTimeout(500);
 await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 10000});
 const s = JSON.parse(fs.readFileSync(A + '/settings.json'));
 console.log('settings:', JSON.stringify(s));
-if (!s.speak || s.model !== 'qwen3.5:4b' || s.attached[0] !== 'wifi notes.txt') throw Error('settings');
+if (!s.speak || s.model !== 'qwen3.5:4b') throw Error('settings');
 if (!fs.existsSync(A + '/skills/pirate-talk/SKILL.md') || !fs.existsSync(A + '/knowledge/wifi notes.txt')) throw Error('files');
 const log = await p.textContent('#log');
-if (!log.includes('Timing:') || !log.includes("attached now: ['wifi notes.txt']")) throw Error('log: ' + log);
+if (!log.includes('Timing:') || !log.includes('Files: ["wifi notes.txt"]')) throw Error('log: ' + log);
 // every background loads, and the picker lists them all
 const scenes = await p.$$eval('#scene option', o => o.map(x => x.value));
 if (scenes.length !== 17 || scenes.includes('mountains')) throw Error('scenes: ' + scenes);
@@ -165,8 +171,7 @@ await p.evaluate(() => {
 const shot = () => (fs.existsSync(A + '/knowledge') ? fs.readdirSync(A + '/knowledge') : []).find(n => /^screenshot-\d{8}-\d{6}\.png$/.test(n));
 for (let i = 0; i < 50 && !shot(); i++) await p.waitForTimeout(100);
 if (!shot()) throw Error('pasted screenshot not saved');
-for (let i = 0; i < 50 && !(JSON.parse(fs.readFileSync(A + '/settings.json', 'utf8')).attached || []).includes(shot()); i++) await p.waitForTimeout(100);
-if (!(JSON.parse(fs.readFileSync(A + '/settings.json', 'utf8')).attached || []).includes(shot())) throw Error('pasted screenshot not attached');
+await p.waitForSelector(`#ctx .chip:has-text("${shot()}")`);  // waiting to go with the next message
 // what Gizmo learned, edited in Settings, by topic
 await p.fill('#lessons', '## weather\n- Give temperatures in Fahrenheit\n\n## Permanent rules\n- Call me Ben');
 await p.click('#lsave');

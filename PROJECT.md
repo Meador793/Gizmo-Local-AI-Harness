@@ -48,6 +48,7 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Attachments are per message (up to 15), shown in the sent bubble; a model that sees gets pictures directly; otherwise the smallest vision model reads them (900 s timeout); 👁 badge for vision models.
 - Context up to 1M tokens, sized to the model and this computer's RAM; the model sees as much of the conversation as fits (was the last 10 messages); up to 15 attachments.
 - Backgrounds: add by drop or file picker, delete with two clicks (Recycle Bin), deleted built-ins stay hidden after updates.
 - Model copy shows a percentage bar (and size); a missing Ollama gives a clear message on import.
