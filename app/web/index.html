@@ -258,7 +258,6 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
 { // ---------- background photo ----------
 const bg = document.getElementById('bg'), pick = document.getElementById('scene'), talk = document.getElementById('talk');
 let theme = '';
-try { theme = localStorage.getItem('gizmo-scene') || ''; } catch {}
 function show() {
   const url = `bg/${theme}.jpg`, img = new Image();
   bg.style.backgroundImage = `url("${url}")`;
@@ -275,17 +274,18 @@ function scenes(names) {  // fill the picture list; Settings calls this again af
   pick.hidden = !names.length;  // no photos: the plain colour background
   if (!names.length) { bg.style.backgroundImage = talk.style.backgroundImage = ''; return; }
   for (const n of names) pick.append(new Option(label(n), n));
-  if (!names.includes(theme)) theme = names.includes('helicopter') ? 'helicopter' : names[0];
+  if (!names.includes(theme)) theme = names.includes('milky-way') ? 'milky-way' : names[0];
   pick.value = theme;
   show();
 }
 pick.onchange = () => {
   theme = pick.value;
-  try { localStorage.setItem('gizmo-scene', theme); } catch {}
+  // kept in Gizmo's settings: its address changes at every start, so the browser would forget
+  fetch('/api/scene', {method: 'POST', headers: {'X-Gizmo': new URLSearchParams(location.search).get('t')}, body: JSON.stringify({name: theme})}).catch(() => {});
   show();
 };
 window.gizmoScenes = Object.assign(scenes, {label, use: n => { pick.value = theme = n; pick.onchange(); }});
-fetch('bg/list.json').then(r => r.json()).then(({names}) => scenes(names))
+fetch('bg/list.json').then(r => r.json()).then(({names, scene}) => { theme = scene; scenes(names); })
   .catch(() => { pick.hidden = true; });
 const main = document.getElementById('main');
 for (const [id, cls, key] of [['sideBtn', 'closed', 'gizmo-side'], ['histBtn', 'nohist', 'gizmo-hist']]) {  // panels that fold away

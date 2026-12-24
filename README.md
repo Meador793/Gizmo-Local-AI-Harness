@@ -19,7 +19,7 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Tools and building:** Gizmo can read and write files and run commands in a workspace folder, and use tools from any [MCP server](https://modelcontextprotocol.io), like LM Studio and Claude Desktop. It asks before every change, right in the conversation: **Allow once**, **Always allow** or **Don't allow**.
 - **Learns from its mistakes:** when you correct Gizmo, or it fixes its own mistake, it saves a short lesson and follows it from then on. It can also turn a task it did into a reusable skill. You approve each one, and can edit them in Settings.
 - **Any Ollama model:** pick one from the menu, or drop in a `.gguf` file. 🔨 marks models trained to use tools.
-- **17 photo backgrounds** (Helicopter by default), or add your own to `app/web/bg`.
+- **17 photo backgrounds** (Milky Way by default), or add your own to `app/web/bg`.
 - **Web scraping:** [Firecrawl](https://firecrawl.dev) is built in, free with no account, for reading, scraping and researching any web page or PDF. Add an [Apify](https://apify.com) token for social media, maps and online stores. Anything Gizmo takes from the web, it cites in APA style with a References list.
 
 ## Download
@@ -130,7 +130,7 @@ Gizmo improves its own harness (the rules, skills and memory around the AI model
 
 Gizmo shows any `.jpg` in `Gizmo/app/web/bg` (in your home folder after installing) as a background choice. Name the files in lowercase with dashes, such as `mountain-lake.jpg`, which shows up as "Mountain Lake". Wide photos at least 2560 pixels across look sharp on most screens. Restart Gizmo after adding photos.
 
-Gizmo comes with 17 backgrounds and opens on Helicopter. Pick another from the menu at the top.
+Gizmo comes with 17 backgrounds and opens on Milky Way. Pick another from the menu at the top, and Gizmo remembers it.
 
 ## How it works
 

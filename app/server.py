@@ -303,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/gizmo.js":
             return self.send(200, (WEB / "gizmo.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/bg/list.json":  # whatever photos are in web/bg, so people can add their own
-            return self.send(200, {"names": backgrounds()})
+            return self.send(200, {"names": backgrounds(), "scene": load_settings().get("scene", "")})
         if PHOTO.fullmatch(path[4:]) and path.startswith("/bg/") and (WEB / path[1:]).exists():
             return self.send(200, (WEB / path[1:]).read_bytes(), "image/jpeg")
         if path == "/dashboard.html":  # the drawing part only; the window runs it sealed, with the data handed in
@@ -437,6 +437,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"pinned": pinned})
         if path == "/api/fresh":
             restart()
+            return self.send(200, {})
+        if path == "/api/scene":  # the background picked, for next time
+            if msg.get("name") not in backgrounds():
+                return self.send(404, {"error": "No such picture."})
+            save_settings({"scene": msg["name"]})
             return self.send(200, {})
         if path == "/api/delete-background":  # to the Recycle Bin / Trash, and remembered so updates don't bring it back
             name, names = str(msg.get("name", "")), backgrounds()

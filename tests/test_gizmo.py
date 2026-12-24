@@ -676,7 +676,10 @@ class Server(unittest.TestCase):
         status, body = self.get("/bg/list.json")
         scenes = json.loads(body)["names"]
         self.assertEqual(len(scenes), 17)
-        self.assertIn("helicopter", scenes)  # the default
+        self.assertIn("milky-way", scenes)  # the default
+        self.assertEqual(self.post("/api/scene", {"name": "forest"}), 200)
+        self.assertEqual(json.loads(self.get("/bg/list.json")[1])["scene"], "forest")  # remembered for the next start
+        self.assertEqual(self.post("/api/scene", {"name": "../x"}), 404)
         for name in scenes:
             self.assertEqual(self.get(f"/bg/{name}.jpg")[0], 200, name)
 

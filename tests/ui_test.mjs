@@ -12,6 +12,7 @@ if (await p.inputValue('#model') !== 'qwen3.5:4b') throw Error('quick model by d
 try { await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 30000}); } catch (e) { console.log('STATUS WAS:', await p.textContent('#status'), '| LOG:', (await p.textContent('#log')).slice(-600)); throw e; }
 // every reply has a progress bar: it only goes up, stays under 100% until the reply is done, then leaves
 await p.evaluate(() => { window.pcts = []; setInterval(() => { const b = document.querySelector('.reply'); if (b) pcts.push(+b.getAttribute('aria-valuenow')); }, 20); });
+if (await p.inputValue('#scene') !== 'milky-way') throw Error('default background: ' + await p.inputValue('#scene'));
 // typing and a streamed reply
 await p.fill('#msg', 'hello'); await p.press('#msg', 'Enter');
 await p.waitForSelector('.msg.you:has-text("hello")');
