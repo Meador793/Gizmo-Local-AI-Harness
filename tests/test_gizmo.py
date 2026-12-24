@@ -391,12 +391,13 @@ SCRIPT = r"""
 import builtins, sys, types, json
 from types import SimpleNamespace as N
 from pathlib import Path
-seen = []
+seen, kit = [], []
 def answer(**k):
     if not k.get("stream"):
         return N(message=N(content="", tool_calls=None))
     last = k["messages"][-1]
     seen.append(last["content"])
+    kit.append([sorted(getattr(t, "__name__", "") for t in k.get("tools", [])), [len(m.get("images", [])) for m in k["messages"] if m["role"] == "user"]])
     if last["role"] == "user" and "fix the typo" in last["content"]:
         call = N(function=N(name="edit_file", arguments={"path": "attached/note.txt", "old_str": "teh", "new_str": "the"}))
         return iter([N(message=N(content="", tool_calls=[call]))])
@@ -429,6 +430,7 @@ skills.wait_typed = typed
 try: robot.main()
 except KeyboardInterrupt: pass
 print("SEEN", json.dumps(seen))
+print("KIT", json.dumps(kit))
 """
 
 
@@ -458,6 +460,31 @@ class Conversation(unittest.TestCase):
         self.assertNotIn("Tea is a leaf", seen[2])
         self.assertIn("[Copies you can change: attached/note.txt]", seen[0])
         self.assertIn("[Files shown with your last answer: attached/note.txt]", seen[2])  # so "change it" works next
+
+
+    def test_a_picture_question_is_worked_out_and_yes_means_do_it(self):
+        """From a real miss: "where is this" got a shrug, and "go for it" had neither the search tool nor the picture."""
+        (APP / "memory.json").unlink(missing_ok=True)
+        script = SCRIPT.replace('"completion", "tools"]', '"completion", "tools", "vision"]').replace(
+            '(skills.KNOWLEDGE / "note.txt")', '(skills.KNOWLEDGE / "beach.png").write_bytes(b"x"); (skills.KNOWLEDGE / "note.txt")').replace(
+            '"Fixed." if last["role"] == "tool" else "Sure:\\n```mermaid\\nflowchart LR\\n  A --> B\\n```"',
+            '"Maybe Asia. I can perform a web search to check. Would you like that?"')
+        start, end = script.index("turns = ["), script.index("def typed(")
+        script = script[:start] + 'turns = [("where is this", ["beach.png"]), ("go for it", []), ("hello there", [])]\n' + script[end:]
+        done = subprocess.run([sys.executable, "-c", script], cwd=APP, capture_output=True, text=True, timeout=60)
+        (APP / "memory.json").unlink(missing_ok=True)
+        (APP / "pace.json").unlink(missing_ok=True)
+        part = lambda name: json.loads(next(x for x in done.stdout.splitlines() if x.startswith(name + " "))[len(name) + 1:])
+        seen, kit = part("SEEN"), part("KIT")
+        self.assertEqual(len(kit), 3, done.stdout + done.stderr)
+        self.assertIn("most telling details", seen[0])
+        self.assertIn("web_search", kit[0][0])
+        self.assertEqual(kit[0][1], [1])
+        self.assertIn("web_search", kit[1][0])  # "go for it" gets the tool it offered to use
+        self.assertEqual(kit[1][1], [1, 0])  # and still sees the picture
+        self.assertIn("Do it now", seen[1])
+        self.assertEqual(kit[2][0], [])  # small talk stays light
+        self.assertNotIn("telling details", seen[2])
 
 
 class MCP(unittest.TestCase):

@@ -861,6 +861,8 @@ def tools_for(text):
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
         names |= {"list_files", "read_file", "edit_file", "write_file", "run_command", "make_file", "show_file"}
+    if any(Path(n).suffix.lower() in PICTURES for n in ATTACHED) and re.search(r"\b(where|which|what|identify|name|guess|locat\w*)\b", text, re.I):
+        names |= {"web_search", "read_webpage"}  # to check a guess about a picture
     here = ATTACHED + LAST  # files sent with this message or shown with the last answer: it may be about changing them
     if here and re.search(r"\b(edit\w*|chang\w*|fix|rewrite|revise|improve|correct|translat\w*|convert|shorten|proofread|"
                           r"update|add|remove|delete|replace|clean|sort|format|rename|bigger|smaller|version|redo|instead)\b",

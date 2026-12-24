@@ -595,7 +595,17 @@ function filesIn(bubbleEl, names) {  // the files a message was sent with, shown
   const box = document.createElement('div');
   box.className = 'files';
   for (const n of names) {
-    if (thumbs[n]) { const i = new Image(); i.src = thumbs[n]; i.alt = n; i.title = n; box.append(i); }
+    if (thumbs[n]) {
+      const i = new Image(), find = el('button', 'find', 'Find online');
+      i.src = thumbs[n]; i.alt = n; i.title = n;
+      find.type = 'button'; find.title = 'Copies this picture and opens Google Images, where you paste it to find where it comes from';
+      find.onclick = () => {  // nothing is sent until the person pastes it there
+        navigator.clipboard.write([new ClipboardItem({'image/png': toPng(i)})])
+          .then(() => { say('Picture copied. In Google Images, click the camera and press Ctrl+V (Cmd+V on a Mac).'); open('https://images.google.com/', '_blank', 'noopener,noreferrer'); },
+            () => say("Couldn't copy that picture."));
+      };
+      box.append(el('span', 'shot', i, find));
+    }
     else { const c = document.createElement('span'); c.className = 'chip'; c.textContent = n; box.append(c); }
   }
   bubbleEl.append(box);

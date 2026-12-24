@@ -51,6 +51,7 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- "Yes" to an offer (`AGREED`) picks tools from the offer; pictures stay in view for 3 more exchanges; picture questions get `CLUES` steps and web_search.
 - Fact checking (refs.py): factual questions are looked up before the answer; code, never the model, writes the APA list. Setting `references`, on by default. Wikipedia and its copies are never sources (`NOT_SOURCES` in skills.py). Trusted sites by topic are in `TRUSTED` (refs.py), primary sources first; PubMed, arXiv and Federal Register go through their APIs. Not yet tried against the live services.
 - Live dashboards: `make_dashboard` writes a `.dash` spec; dash.py reads the data and stamps it; web/dashboard.html draws it in a sealed frame; gizmo.js polls `/api/dashboard` (5 s files, 60 s stocks).
 - Reply progress bar: `Pace` in robot.py learns timings per model (pace.json) and prints `@@step` before each model call; gizmo.js estimates from it.
