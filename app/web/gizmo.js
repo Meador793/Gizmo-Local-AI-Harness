@@ -298,18 +298,52 @@ const addSkills = files => work('that skill', async () => {
   refresh();
   say(`Added ${roots.length} skill${roots.length > 1 ? 's' : ''}. Gizmo can use ${roots.length > 1 ? 'them' : 'it'} after it restarts.`);
 });
+// A .gguf file's header says what it is: a vision add-on (mmproj, "projector", "clip") or a language model.
+async function ggufKind(file) {
+  try {
+    const v = new DataView(await file.slice(0, 1 << 20).arrayBuffer()), text = new TextDecoder();
+    if (text.decode(new Uint8Array(v.buffer, 0, 4)) !== 'GGUF') return '';
+    let at = 24, found = {};
+    const num = () => { const n = Number(v.getBigUint64(at, true)); at += 8; return n; };
+    const str = () => { const n = num(), s = text.decode(new Uint8Array(v.buffer, at, n)); at += n; return s; };
+    const SIZE = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8};
+    const skip = type => { if (type === 8) str(); else if (type === 9) { const t = v.getUint32(at, true); at += 4; const n = num(); for (let i = 0; i < n; i++) skip(t); } else at += SIZE[type]; };
+    for (let i = 0, kv = Number(v.getBigUint64(16, true)); i < kv; i++) {
+      const key = str(), type = v.getUint32(at, true); at += 4;
+      if (type === 8 && (key === 'general.type' || key === 'general.architecture')) found[key] = str(); else skip(type);
+      if (found['general.type'] && found['general.architecture']) break;
+    }
+    return ['projector', 'mmproj'].includes(found['general.type']) || found['general.architecture'] === 'clip' ? 'eyes' : 'model';
+  } catch { return ''; }  // header past the first 1 MB, or not a GGUF: go by the name below
+}
+window.ggufKind = ggufKind;  // for the screen test
 const addModels = files => work('that model', async () => {
-  const ggufs = files.filter(f => /\.gguf$/i.test(f.rel) && !/mmproj/i.test(f.rel));
-  const eyes = files.filter(f => /mmproj.*\.gguf$/i.test(f.rel));  // the vision add-on that lets a model see
+  const all = files.filter(f => /\.gguf$/i.test(f.rel) && !/-\d{5}-of-\d{5}\.gguf$/i.test(f.rel));
+  if (files.some(f => /-\d{5}-of-\d{5}\.gguf$/i.test(f.rel)))
+    say('Split models (…-00001-of-00003.gguf) are not supported yet: use a single-file .gguf.');
+  const kinds = await Promise.all(all.map(f => ggufKind(f.file)));
+  const isEyes = (f, i) => kinds[i] === 'eyes' || (!kinds[i] && /mmproj|projector/i.test(f.rel));
+  const eyes = all.filter(isEyes), models = all.filter((f, i) => !isEyes(f, i));
   const dir = rel => rel.slice(0, rel.lastIndexOf('/') + 1);
-  const eyesFor = g => eyes.find(e => dir(e.rel) === dir(g.rel)) || (eyes.length === 1 && ggufs.length === 1 ? eyes[0] : null);
-  const jobs = ggufs.length ? ggufs.map(g => { const e = eyesFor(g);
+  // one model per folder: a download often holds several sizes, and copying them all would take many GB
+  const quant = f => /q4_k_m/i.test(f.rel) ? 0 : /q4/i.test(f.rel) ? 1 : 2;
+  const picks = [...new Set(models.map(f => dir(f.rel)))].map(d => models.filter(f => dir(f.rel) === d)
+    .sort((x, y) => quant(x) - quant(y) || x.file.size - y.file.size)[0]);
+  const eyesFor = m => eyes.filter(e => dir(e.rel) === dir(m.rel)).sort((x, y) => x.file.size - y.file.size)[0]
+    || (eyes.length && picks.length === 1 ? eyes.sort((x, y) => x.file.size - y.file.size)[0] : null);
+  for (const d of new Set(models.map(f => dir(f.rel)))) {
+    const n = models.filter(f => dir(f.rel) === d).length, p = picks.find(f => dir(f.rel) === d);
+    if (n > 1) say(`That folder has ${n} versions of the model; adding ${p.rel.split('/').pop()}. Drop a single file to pick another.`);
+  }
+  // a safetensors folder: its weights and settings files, not the pictures and docs that come with downloads
+  const weights = files.filter(f => f.rel.includes('/') && !/\.(png|jpe?g|gif|webp|svg|md|pdf|gguf)$/i.test(f.rel) && !/(^|\/)\./.test(f.rel));
+  const jobs = picks.length ? picks.map(g => { const e = eyesFor(g);
       return [slug(g.rel.split('/').pop()), e ? [[g.file, 'model.gguf'], [e.file, 'mmproj.gguf']] : [[g.file, 'model.gguf']],
-        e ? 'FROM ./model.gguf\nFROM ./mmproj.gguf' : 'FROM ./model.gguf']; })
+        e ? 'FROM ./model.gguf\nFROM ./mmproj.gguf' : 'FROM ./model.gguf', !!e]; })
     : files.some(f => /\.safetensors$/i.test(f.rel)) && files.every(f => f.rel.includes('/'))
-      ? [[slug(files[0].rel.split('/')[0]), files.map(f => [f.file, f.rel.slice(f.rel.indexOf('/') + 1)]), 'FROM .']] : [];
+      ? [[slug(files[0].rel.split('/')[0]), weights.map(f => [f.file, f.rel.slice(f.rel.indexOf('/') + 1)]), 'FROM .', false]] : [];
   if (!jobs.length) { say('No model found. Drop a .gguf file, or a folder holding .gguf or .safetensors files.'); return; }
-  for (const [name, parts, from] of jobs) {
+  for (const [name, parts, from, sees] of jobs) {
     say(`Copying ${name}… big models take a few minutes.`);
     for (const [file, rel] of parts) await upload('models', `${name}/${rel}`, file);
     say(`Adding ${name} to Ollama…`);
@@ -317,7 +351,7 @@ const addModels = files => work('that model', async () => {
     await refresh();
     $('model').value = name;
     await saveSettings();
-    say(`Added ${name}. It's now the brain.`);
+    say(`Added ${name}${sees ? ', with its vision file, so it can see pictures' : ''}. It's now the brain.`);
   }
 });
 function dropZone(zone, input, handle) {
@@ -333,6 +367,10 @@ function dropZone(zone, input, handle) {
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => e.preventDefault());
 dropZone($('modeldrop'), 'pickfile', addModels);
+$('pickfolder').onchange = () => {  // a whole model folder, chosen with the button instead of dragged in
+  addModels([...$('pickfolder').files].map(file => ({file, rel: file.webkitRelativePath || file.name})));
+  $('pickfolder').value = '';
+};
 dropZone($('kdrop'), 'kfile', files => addKnowledge(files, false));
 dropZone($('skilldrop'), 'skillfile', addSkills);
 dropZone($('talk'), 'clipfile', files => addKnowledge(files, true));

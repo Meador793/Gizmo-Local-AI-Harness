@@ -106,6 +106,23 @@ await p.click('#histBtn'); await p.click('#sideBtn');
 // the picture list is readable
 const optColors = await p.$eval('#scene option', o => [getComputedStyle(o).color, getComputedStyle(o).backgroundColor]);
 if (optColors[0] === optColors[1]) throw Error('picture list unreadable: ' + optColors);
+// a .gguf file's header tells a vision add-on (mmproj) from a language model, whatever the file is called
+const kinds = await p.evaluate(async () => {
+  const gguf = (pairs) => {  // GGUF v3 header with string key/values only
+    const enc = new TextEncoder(), parts = [enc.encode('GGUF'), new Uint8Array(new Uint32Array([3]).buffer),
+      new Uint8Array(new BigUint64Array([0n, BigInt(pairs.length)]).buffer)];
+    for (const [k, val] of pairs) {
+      const kb = enc.encode(k), vb = enc.encode(val);
+      parts.push(new Uint8Array(new BigUint64Array([BigInt(kb.length)]).buffer), kb, new Uint8Array(new Uint32Array([8]).buffer),
+        new Uint8Array(new BigUint64Array([BigInt(vb.length)]).buffer), vb);
+    }
+    return new File(parts, 'x.gguf');
+  };
+  return [await ggufKind(gguf([['general.architecture', 'clip'], ['general.type', 'mmproj']])),
+          await ggufKind(gguf([['general.architecture', 'llama'], ['general.type', 'model'], ['general.name', 'x']])),
+          await ggufKind(new File(['not a model'], 'y.gguf'))];
+});
+if (kinds.join() !== 'eyes,model,') throw Error('gguf kinds: ' + kinds);
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));

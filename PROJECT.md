@@ -46,8 +46,9 @@ python tests/run_tests.py
 The screen test also needs, once, in the `tests` folder: `npm install` then `npx playwright install chromium`.
 If a test fails, paste its output into the chat.
 
-## Current status (2026-12-23)
+## Current status (2026-12-24)
 **Just finished**
+- Model import: Folder button, vision files found by their GGUF header, one model version per folder (Q4_K_M first).
 - Repo renamed to Gizmo-Local-AI-Harness; all links updated.
 - Ctrl+V pastes a screenshot into the conversation; attached pictures are read right away (before the answer), by the brain or, if it can't see, any installed vision model; GGUF imports keep their mmproj vision file.
 - From Harness² (google-research/harness2): Agent mode reflects after tasks of 3+ tool steps and offers one lesson; "any task" lessons (best 5) go with every real request. Its probe-several-versions step was left out: too slow on a local model.
@@ -57,6 +58,8 @@ If a test fails, paste its output into the chat.
 - Automated tests and GitHub Actions; this file.
 
 **Next up**
+- Split GGUF models (-00001-of-0000N) can't be imported yet.
+- Big models (30B, e.g. Muse Glimmer 1.5) may need a smaller context than 250k to fit in 32 GB.
 - Confirm on a real Windows PC that the one-line installer runs without a Defender warning.
 - Report false alarms to Microsoft (microsoft.com/wdsi/filesubmission) after each release if Defender flags anything.
 - Code signing: free for open source via SignPath Foundation (Windows); Mac signing and notarization (Apple Developer account) are still open.
