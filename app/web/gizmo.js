@@ -318,31 +318,45 @@ async function ggufKind(file) {
 }
 window.ggufKind = ggufKind;  // for the screen test
 const addModels = files => work('that model', async () => {
-  const all = files.filter(f => /\.gguf$/i.test(f.rel) && !/-\d{5}-of-\d{5}\.gguf$/i.test(f.rel));
-  if (files.some(f => /-\d{5}-of-\d{5}\.gguf$/i.test(f.rel)))
-    say('Split models (…-00001-of-00003.gguf) are not supported yet: use a single-file .gguf.');
-  const kinds = await Promise.all(all.map(f => ggufKind(f.file)));
+  const SPLIT = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/i;  // a model split into pieces: name-00001-of-00003.gguf
+  const ggufs = files.filter(f => /\.gguf$/i.test(f.rel));
+  const singles = ggufs.filter(f => !SPLIT.test(f.rel));
+  const kinds = await Promise.all(singles.map(f => ggufKind(f.file)));
   const isEyes = (f, i) => kinds[i] === 'eyes' || (!kinds[i] && /mmproj|projector/i.test(f.rel));
-  const eyes = all.filter(isEyes), models = all.filter((f, i) => !isEyes(f, i));
+  const eyes = singles.filter(isEyes);
+  // each model is one file, or all the pieces of a split one; pieces keep their numbers so Ollama joins them in order
+  const units = singles.filter((f, i) => !isEyes(f, i)).map(f => ({rel: f.rel, size: f.file.size, parts: [[f.file, 'model.gguf']]}));
+  const groups = {};
+  for (const f of ggufs.filter(f => SPLIT.test(f.rel))) (groups[f.rel.match(SPLIT)[1] + '|' + f.rel.match(SPLIT)[3]] ||= []).push(f);
+  for (const pieces of Object.values(groups)) {
+    const [, base, , total] = pieces[0].rel.match(SPLIT);
+    if (new Set(pieces.map(f => f.rel.match(SPLIT)[2])).size !== +total) {
+      say(`${base.split('/').pop()} is split into ${+total} pieces, but only ${pieces.length} are here. Add them all.`);
+      continue;
+    }
+    pieces.sort((x, y) => x.rel.localeCompare(y.rel));
+    units.push({rel: pieces[0].rel, size: pieces.reduce((n, f) => n + f.file.size, 0),
+                parts: pieces.map(f => [f.file, `model-${f.rel.match(SPLIT)[2]}-of-${total}.gguf`])});
+  }
   const dir = rel => rel.slice(0, rel.lastIndexOf('/') + 1);
   // one model per folder: a download often holds several sizes, and copying them all would take many GB
-  const quant = f => /q4_k_m/i.test(f.rel) ? 0 : /q4/i.test(f.rel) ? 1 : 2;
-  const picks = [...new Set(models.map(f => dir(f.rel)))].map(d => models.filter(f => dir(f.rel) === d)
-    .sort((x, y) => quant(x) - quant(y) || x.file.size - y.file.size)[0]);
+  const quant = u => /q4_k_m/i.test(u.rel) ? 0 : /q4/i.test(u.rel) ? 1 : 2;
+  const picks = [...new Set(units.map(u => dir(u.rel)))].map(d => units.filter(u => dir(u.rel) === d)
+    .sort((x, y) => quant(x) - quant(y) || x.size - y.size)[0]);
   const eyesFor = m => eyes.filter(e => dir(e.rel) === dir(m.rel)).sort((x, y) => x.file.size - y.file.size)[0]
     || (eyes.length && picks.length === 1 ? eyes.sort((x, y) => x.file.size - y.file.size)[0] : null);
-  for (const d of new Set(models.map(f => dir(f.rel)))) {
-    const n = models.filter(f => dir(f.rel) === d).length, p = picks.find(f => dir(f.rel) === d);
-    if (n > 1) say(`That folder has ${n} versions of the model; adding ${p.rel.split('/').pop()}. Drop a single file to pick another.`);
+  for (const d of new Set(units.map(u => dir(u.rel)))) {
+    const n = units.filter(u => dir(u.rel) === d).length, p = picks.find(u => dir(u.rel) === d);
+    if (n > 1) say(`That folder has ${n} versions of the model; adding ${p.rel.split('/').pop().replace(SPLIT, '$1')}. Drop a single version to pick another.`);
   }
+  const name = u => slug(u.rel.split('/').pop().replace(SPLIT, '$1'));
   // a safetensors folder: its weights and settings files, not the pictures and docs that come with downloads
   const weights = files.filter(f => f.rel.includes('/') && !/\.(png|jpe?g|gif|webp|svg|md|pdf|gguf)$/i.test(f.rel) && !/(^|\/)\./.test(f.rel));
-  const jobs = picks.length ? picks.map(g => { const e = eyesFor(g);
-      return [slug(g.rel.split('/').pop()), e ? [[g.file, 'model.gguf'], [e.file, 'mmproj.gguf']] : [[g.file, 'model.gguf']],
-        e ? 'FROM ./model.gguf\nFROM ./mmproj.gguf' : 'FROM ./model.gguf', !!e]; })
+  const jobs = picks.length ? picks.map(u => { const e = eyesFor(u);
+      return [name(u), e ? [...u.parts, [e.file, 'mmproj.gguf']] : u.parts, 'gguf', !!e]; })
     : files.some(f => /\.safetensors$/i.test(f.rel)) && files.every(f => f.rel.includes('/'))
       ? [[slug(files[0].rel.split('/')[0]), weights.map(f => [f.file, f.rel.slice(f.rel.indexOf('/') + 1)]), 'FROM .', false]] : [];
-  if (!jobs.length) { say('No model found. Drop a .gguf file, or a folder holding .gguf or .safetensors files.'); return; }
+  if (!jobs.length) { if (!Object.keys(groups).length) say('No model found. Drop a .gguf file, or a folder holding .gguf or .safetensors files.'); return; }
   for (const [name, parts, from, sees] of jobs) {
     say(`Copying ${name}… big models take a few minutes.`);
     for (const [file, rel] of parts) await upload('models', `${name}/${rel}`, file);

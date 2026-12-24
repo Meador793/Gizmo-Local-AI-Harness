@@ -224,8 +224,14 @@ class Server(unittest.TestCase):
         cls.log = APP / "ollama_posts.log"
         ollama_port = free_port()
         cls.ollama = subprocess.Popen([sys.executable, str(TESTS / "fake_ollama.py"), str(ollama_port), str(cls.log)])
+        # a stand-in for the ollama command: it records the Modelfile that "ollama create" was given
+        cls.bin, cls.made = APP.parent / "bin", APP.parent / "modelfiles.log"
+        cls.bin.mkdir(exist_ok=True)
+        (cls.bin / "ollama").write_text(f'#!/bin/sh\ncat Modelfile >> "{cls.made}"\necho "---" >> "{cls.made}"\n')
+        (cls.bin / "ollama").chmod(0o755)
         env = dict(os.environ, GIZMO_NO_WINDOW="1", GIZMO_OLLAMA=f"http://127.0.0.1:{ollama_port}",
-                   GIZMO_ROBOT=f'"{sys.executable}" -u "{TESTS / "fake_robot.py"}"')
+                   GIZMO_ROBOT=f'"{sys.executable}" -u "{TESTS / "fake_robot.py"}"',
+                   PATH=str(cls.bin) + os.pathsep + os.environ.get("PATH", ""))
         cls.server = subprocess.Popen([sys.executable, "server.py"], cwd=APP, env=env,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
@@ -248,6 +254,27 @@ class Server(unittest.TestCase):
                 return r.status, r.read()
         except urllib.error.HTTPError as error:
             return error.code, b""
+
+    def post(self, path, body):
+        request = urllib.request.Request(self.base + path, data=body if isinstance(body, bytes) else json.dumps(body).encode(),
+                                         headers={"X-Gizmo": self.token, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as r:
+                return r.status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    @unittest.skipIf(os.name == "nt", "the stand-in ollama command is a shell script")
+    def test_model_import_joins_split_pieces_and_vision_file(self):
+        for piece in ("model-00001-of-00002.gguf", "model-00002-of-00002.gguf", "mmproj.gguf"):
+            self.assertEqual(self.post(f"/api/upload?kind=models&path=split/{piece}", b"GGUF"), 200)
+        self.assertEqual(self.post("/api/import-model", {"name": "split", "from": "gguf"}), 200)
+        self.assertEqual(self.post("/api/upload?kind=models&path=single/model.gguf", b"GGUF"), 200)
+        self.assertEqual(self.post("/api/import-model", {"name": "single", "from": "gguf"}), 200)
+        self.assertEqual(self.post("/api/import-model", {"name": "single", "from": "FROM /etc/passwd"}), 400)
+        made = self.made.read_text().split("---\n")
+        self.assertEqual(made[0], "FROM ./model-00001-of-00002.gguf\nFROM ./model-00002-of-00002.gguf\nFROM ./mmproj.gguf\n")
+        self.assertEqual(made[1], "FROM ./model.gguf\n")
 
     def test_only_this_app_can_use_it(self):
         self.assertGreaterEqual(self.get("/api/state")[0], 400)  # no key

@@ -417,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
                 tell({"attached": attached})
             return self.send(200, {})
         if path == "/api/import-model":
-            return self.import_model(safe(msg.get("name", "")).lower(), msg.get("from", "FROM ./model.gguf"))
+            return self.import_model(safe(msg.get("name", "")).lower(), msg.get("from", "gguf"))
         if path == "/api/quit":
             self.send(200, {})
             threading.Thread(target=quit_all, daemon=True).start()
@@ -446,10 +446,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def import_model(self, name, source):
         folder = FOLDERS["models"] / name
-        # a second FROM adds a vision projector (mmproj): Ollama spots it and the model can see pictures
-        if not name or source not in ("FROM ./model.gguf", "FROM ./model.gguf\nFROM ./mmproj.gguf", "FROM .") \
-                or not folder.is_dir():
+        if not name or source not in ("gguf", "FROM .") or not folder.is_dir():
             return self.send(400, {"error": "bad model"})
+        if source == "gguf":  # the model (one file, or its numbered pieces in order), then its vision file if any
+            pieces = sorted(f.name for f in folder.glob("model*.gguf"))
+            if not pieces:
+                return self.send(400, {"error": "bad model"})
+            source = "\n".join(f"FROM ./{n}" for n in pieces + (["mmproj.gguf"] if (folder / "mmproj.gguf").exists() else []))
         (folder / "Modelfile").write_text(source + "\n", encoding="utf-8")
         result = subprocess.run([ollama_command(), "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,
                                 text=True, errors="replace", creationflags=HIDDEN)
