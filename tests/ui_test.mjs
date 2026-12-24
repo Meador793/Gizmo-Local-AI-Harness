@@ -139,6 +139,22 @@ if (!(await p.evaluate(() => document.querySelector('#modelprog').hidden))) thro
 const ended = s => /Couldn't find Ollama|Gizmo said no/.test(s);
 for (let i = 0; i < 100 && !ended(await p.textContent('#status')); i++) await p.waitForTimeout(100);
 if (!ended(await p.textContent('#status'))) throw Error('import did not finish: ' + await p.textContent('#status'));
+// add a background by choosing a picture; it's used right away; Delete needs a second click
+const wide = await (async () => {  // a real 320x180 PNG, drawn in the page
+  const b64 = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+    c.getContext('2d').fillRect(0, 0, 320, 180); return c.toDataURL('image/png').split(',')[1]; });
+  return Buffer.from(b64, 'base64');
+})();
+await p.setInputFiles('#bgfile', {name: 'My Lake Photo.png', mimeType: 'image/png', buffer: wide});
+await p.waitForFunction(() => [...document.querySelectorAll('#scene option')].some(o => o.value === 'my-lake-photo'));
+if (await p.inputValue('#scene') !== 'my-lake-photo') throw Error('new background not in use');
+if (!fs.existsSync(A + '/web/bg/my-lake-photo.jpg')) throw Error('background not saved as a JPEG');
+const del = p.locator('#bglist li', {hasText: 'My Lake Photo'}).locator('button', {hasText: 'Delete'});
+await del.click();
+if (!fs.existsSync(A + '/web/bg/my-lake-photo.jpg')) throw Error('one click deleted the picture');
+await p.locator('#bglist button.sure').click();
+await p.waitForFunction(() => ![...document.querySelectorAll('#scene option')].some(o => o.value === 'my-lake-photo'));
+if (fs.existsSync(A + '/web/bg/my-lake-photo.jpg')) throw Error('picture not deleted');
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));

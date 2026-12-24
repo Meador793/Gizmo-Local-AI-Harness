@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -48,6 +49,35 @@ class Engine(unittest.TestCase):
         out = subprocess.run([sys.executable, "robot.py", "--selftest"], cwd=APP, capture_output=True, text=True,
                              timeout=120)
         self.assertIn("Self-test passed.", out.stdout, out.stdout + out.stderr)
+
+
+class Context(unittest.TestCase):
+    """Up to a million tokens, but never more than the model knows or this computer's memory can hold."""
+
+    def fits(self, ram_gb, model_gb, trained=1_000_000, **info):
+        import robot
+        info = {"general.architecture": "x", "x.context_length": trained, "x.block_count": 36,
+                "x.attention.head_count_kv": 8, "x.attention.key_length": 128, **info}
+        return robot.fitting_context(info, model_gb * 1e9, ram_gb * 1e9)
+
+    def test_small_model_big_memory_gets_a_million(self):
+        self.assertEqual(self.fits(512, 3), 1_000_000 // 1024 * 1024)
+
+    def test_capped_by_what_the_model_was_trained_for(self):
+        self.assertEqual(self.fits(512, 3, trained=262_144), 262_144)
+
+    def test_big_model_on_32_gb_gets_what_fits(self):
+        small, big = self.fits(32, 3), self.fits(32, 23)
+        self.assertLess(big, small)
+        per_token = 2 * 36 * 8 * 128 * 2
+        self.assertLessEqual(big, (32e9 - 23e9 - 6e9) / per_token)
+        self.assertGreaterEqual(big, 8192)
+
+    def test_never_below_8k_and_unknown_memory_keeps_the_model_limit(self):
+        self.assertEqual(self.fits(16, 20), 8192)
+        import robot
+        self.assertEqual(robot.fitting_context({"general.architecture": "x", "x.context_length": 131072}, 0, 0), 131072)
+        self.assertGreater(robot.memory_bytes(), 1e9)  # this computer's RAM can be read
 
 
 class Tools(unittest.TestCase):
@@ -283,6 +313,37 @@ class Server(unittest.TestCase):
         status, body = self.get("/api/state", {"X-Gizmo": self.token})
         self.assertEqual(status, 200)
         self.assertIn("saved", json.loads(body))
+
+    def test_up_to_15_attachments_newest_kept(self):
+        names = [f"note-{i:02}.txt" for i in range(20)]
+        for n in names:
+            self.assertEqual(self.post(f"/api/upload?kind=knowledge&path={n}", b"hi"), 200)
+        request = urllib.request.Request(self.base + "/api/attach", data=json.dumps({"names": names}).encode(),
+                                         headers={"X-Gizmo": self.token, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=10) as r:
+            self.assertEqual(json.loads(r.read())["attached"], names[-15:])
+        self.post("/api/attach", {"names": []})
+
+    def test_backgrounds_can_be_added_and_deleted(self):
+        names = lambda: json.loads(self.get("/bg/list.json")[1])["names"]
+        self.assertEqual(self.post("/api/upload?kind=bg&path=my-beach.jpg", b"\xff\xd8 a jpeg"), 200)
+        self.assertIn("my-beach", names())
+        for bad in ("Bad Name.jpg", "x.png", "../.."):
+            self.assertEqual(self.post(f"/api/upload?kind=bg&path={urllib.parse.quote(bad)}", b"x"), 400, bad)
+        self.assertEqual(self.post("/api/upload?kind=bg&path=..%2Fescape.jpg", b"x"), 200)  # cleaned to escape.jpg
+        self.assertFalse((APP / "web" / "escape.jpg").exists())  # it never leaves the backgrounds folder
+        self.assertEqual(self.post("/api/delete-background", {"name": "escape"}), 200)
+        self.assertEqual(self.post("/api/delete-background", {"name": "my-beach"}), 200)
+        self.assertNotIn("my-beach", names())
+        self.assertFalse((APP / "web" / "bg" / "my-beach.jpg").exists())  # in the Recycle Bin / Trash now
+        self.assertEqual(self.post("/api/delete-background", {"name": "nothing-here"}), 404)
+        # a built-in picture stays deleted even when an update copies it back, until the user adds it again
+        waves = (APP / "web" / "bg" / "waves.jpg").read_bytes()
+        self.assertEqual(self.post("/api/delete-background", {"name": "waves"}), 200)
+        (APP / "web" / "bg" / "waves.jpg").write_bytes(waves)  # what an update does
+        self.assertNotIn("waves", names())
+        self.assertEqual(self.post("/api/upload?kind=bg&path=waves.jpg", waves), 200)
+        self.assertIn("waves", names())
 
     def test_every_background_loads(self):
         status, body = self.get("/bg/list.json")

@@ -48,6 +48,8 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Context up to 1M tokens, sized to the model and this computer's RAM; the model sees as much of the conversation as fits (was the last 10 messages); up to 15 attachments.
+- Backgrounds: add by drop or file picker, delete with two clicks (Recycle Bin), deleted built-ins stay hidden after updates.
 - Model copy shows a percentage bar (and size); a missing Ollama gives a clear message on import.
 - Split GGUF models (-00001-of-0000N) import: pieces uploaded with their numbers, the server writes the Modelfile itself.
 - Model import: Folder button, vision files found by their GGUF header, one model version per folder (Q4_K_M first).
@@ -60,7 +62,7 @@ If a test fails, paste its output into the chat.
 - Automated tests and GitHub Actions; this file.
 
 **Next up**
-- Big models (30B, e.g. Muse Glimmer 1.5) may need a smaller context than 250k to fit in 32 GB.
+- Context size is estimated from model info and RAM (robot.fitting_context); hybrid and MoE models use less memory than the estimate, so it is cautious for them.
 - Confirm on a real Windows PC that the one-line installer runs without a Defender warning.
 - Report false alarms to Microsoft (microsoft.com/wdsi/filesubmission) after each release if Defender flags anything.
 - Code signing: free for open source via SignPath Foundation (Windows); Mac signing and notarization (Apple Developer account) are still open.

@@ -25,7 +25,8 @@ WEB = HERE / "web"
 SETTINGS = HERE / "settings.json"
 MEMORY = HERE / "memory.json"
 STATE = HERE / ".server.json"  # port and key of a running Gizmo, so a second launch reuses it
-FOLDERS = {"saved": HERE / "saved", "skills": HERE / "skills", "knowledge": HERE / "knowledge", "models": HERE / "models"}
+FOLDERS = {"saved": HERE / "saved", "skills": HERE / "skills", "knowledge": HERE / "knowledge", "models": HERE / "models",
+           "bg": WEB / "bg"}
 TOKEN = secrets.token_urlsafe(24)  # every API call must carry it: other web pages can't reach Gizmo
 # The console Python, never pythonw, so Gizmo's output reaches this server; hidden all the same.
 PYTHON = str(Path(sys.executable).with_name("python.exe")) if Path(sys.executable).name.lower() == "pythonw.exe" else sys.executable
@@ -183,6 +184,7 @@ def devices(refresh=False):
     return _devices
 
 
+MAX_ATTACHED = 15  # files and pictures in the conversation at once
 PHOTO = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.jpg")  # background file names: lowercase words joined by dashes
 
 
@@ -200,6 +202,12 @@ def listing(kind):
     if kind == "skills":
         return sorted(f.name for f in items if f.is_dir())
     return sorted((f.name for f in items if f.is_file()), reverse=kind == "saved")
+
+
+def backgrounds():
+    """The background photos in web/bg, less those the user deleted (an update copies built-in ones back)."""
+    gone = set(load_settings().get("hidden_backgrounds", []))
+    return sorted(f.stem for f in (WEB / "bg").glob("*.jpg") if PHOTO.fullmatch(f.name) and f.stem not in gone)
 
 
 def trash(path):
@@ -289,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/gizmo.js":
             return self.send(200, (WEB / "gizmo.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/bg/list.json":  # whatever photos are in web/bg, so people can add their own
-            return self.send(200, {"names": sorted(f.stem for f in (WEB / "bg").glob("*.jpg") if PHOTO.fullmatch(f.name))})
+            return self.send(200, {"names": backgrounds()})
         if PHOTO.fullmatch(path[4:]) and path.startswith("/bg/") and (WEB / path[1:]).exists():
             return self.send(200, (WEB / path[1:]).read_bytes(), "image/jpeg")
         if path == "/api/ping":
@@ -356,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=restart, daemon=True).start()
             return self.send(200, {})
         if path == "/api/attach":
-            names = [n for n in msg.get("names", []) if n in listing("knowledge")]
+            names = [n for n in msg.get("names", []) if n in listing("knowledge")][-MAX_ATTACHED:]  # the newest ones
             save_settings({"attached": names})
             tell({"attached": names})
             return self.send(200, {"attached": names})
@@ -403,6 +411,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/fresh":
             restart()
             return self.send(200, {})
+        if path == "/api/delete-background":  # to the Recycle Bin / Trash, and remembered so updates don't bring it back
+            name, names = str(msg.get("name", "")), backgrounds()
+            if name not in names or not PHOTO.fullmatch(name + ".jpg"):
+                return self.send(404, {"error": "No such picture."})
+            if len(names) == 1:
+                return self.send(409, {"error": "Keep at least one picture. Add another first."})
+            trash(WEB / "bg" / f"{name}.jpg")
+            save_settings({"hidden_backgrounds": sorted({*load_settings().get("hidden_backgrounds", []), name})})
+            return self.send(200, {"names": backgrounds()})
         if path == "/api/delete":
             kind, name = msg.get("kind"), safe(msg.get("name", ""))
             if kind not in ("saved", "skills", "knowledge") or not (FOLDERS[kind] / name).exists():
@@ -428,7 +445,8 @@ class Handler(BaseHTTPRequestHandler):
         """A file the person dropped in, sent in its raw bytes and written in pieces so big models fit."""
         kind = query.get("kind", [""])[0]
         parts = [safe(p) for p in query.get("path", [""])[0].split("/") if p not in ("", ".", "..")]
-        if kind not in ("knowledge", "skills", "models") or not parts or (kind == "knowledge" and len(parts) != 1):
+        if kind not in ("knowledge", "skills", "models", "bg") or not parts or (kind in ("knowledge", "bg") and len(parts) != 1) \
+                or (kind == "bg" and not PHOTO.fullmatch(parts[0])):
             return self.send(400, {"error": "bad upload"})
         dest = FOLDERS[kind].joinpath(*parts)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -440,6 +458,9 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 out.write(chunk)
                 left -= len(chunk)
+        if kind == "bg":  # a picture added again comes back to the list
+            stem = parts[0][:-4]
+            save_settings({"hidden_backgrounds": [n for n in load_settings().get("hidden_backgrounds", []) if n != stem]})
         if kind == "knowledge":  # read a replaced file again
             (FOLDERS["knowledge"] / ".read" / f"{parts[0]}.txt").unlink(missing_ok=True)
         self.send(200, {"name": parts[0]})

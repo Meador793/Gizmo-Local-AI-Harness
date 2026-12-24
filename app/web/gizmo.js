@@ -292,14 +292,16 @@ async function work(what, fn) {  // one import at a time
 }
 const KINDS = /\.(txt|md|csv|json|pdf|png|jpe?g|webp)$/i;
 const addKnowledge = (files, attach) => work('those files', async () => {
-  const ok = files.filter(f => KINDS.test(f.rel) && f.file.size < 200e6);
+  let ok = files.filter(f => KINDS.test(f.rel) && f.file.size < 200e6);
   if (!ok.length) { say('Gizmo reads text, Markdown, CSV, JSON, PDF, PNG, JPG and WebP files.'); return; }
+  const MAX = 15;  // attached to the conversation at once (the server keeps the newest 15 as well)
+  if (attach && ok.length > MAX) { ok = ok.slice(0, MAX); say(`Attaching the first ${MAX}: that's the most at once.`); }
   const names = [];
   for (const [i, f] of ok.entries()) {
     say(`Adding ${i + 1} of ${ok.length}…`);
     names.push((await upload('knowledge', f.rel.split('/').pop(), f.file)).name);
   }
-  if (attach) await setAttached([...new Set([...attached, ...names])]); else refresh();
+  if (attach) await setAttached([...new Set([...attached.filter(a => !names.includes(a)), ...names])].slice(-MAX)); else refresh();
   say(attach ? `Attached ${names.length} file${names.length > 1 ? 's' : ''} to the conversation.`
     : `Added ${names.length} item${names.length > 1 ? 's' : ''}. Gizmo reads pictures and PDFs when it restarts.`);
 });
@@ -418,6 +420,69 @@ $('pickfolder').onchange = () => {  // a whole model folder, chosen with the but
 dropZone($('kdrop'), 'kfile', files => addKnowledge(files, false));
 dropZone($('skilldrop'), 'skillfile', addSkills);
 dropZone($('talk'), 'clipfile', files => addKnowledge(files, true));
+// ---------- background pictures: add by dropping or choosing them, delete with a second click ----------
+let backgrounds = [];
+function bgList(names) {
+  backgrounds = names;
+  $('bglist').replaceChildren(...names.map(n => {
+    const li = document.createElement('li'), img = new Image(), row = document.createElement('div');
+    const use = document.createElement('button'), del = document.createElement('button');
+    img.src = `bg/${n}.jpg`; img.loading = 'lazy'; img.alt = '';
+    row.className = 'row';
+    use.className = 'quiet'; use.textContent = window.gizmoScenes.label(n);
+    use.title = 'Use this background'; use.onclick = () => window.gizmoScenes.use(n);
+    del.className = 'quiet'; del.textContent = 'Delete'; del.setAttribute('aria-label', `Delete ${window.gizmoScenes.label(n)}`);
+    let timer;
+    del.onclick = async () => {
+      if (!del.classList.contains('sure')) {  // the first click only asks
+        del.classList.add('sure'); del.textContent = 'Click to delete';
+        timer = setTimeout(() => { del.classList.remove('sure'); del.textContent = 'Delete'; }, 4000);
+        return;
+      }
+      clearTimeout(timer);
+      try {
+        const {names: left} = await api('delete-background', {name: n});
+        bgList(left); window.gizmoScenes(left);
+        say(`Moved ${window.gizmoScenes.label(n)} to the ${navigator.platform.startsWith('Mac') ? 'Trash' : 'Recycle Bin'}.`);
+      } catch (e) { say(e.message); del.classList.remove('sure'); del.textContent = 'Delete'; }
+    };
+    row.append(use, del);
+    li.append(img, row);
+    return li;
+  }));
+}
+const photoName = (file, taken) => {
+  const base = file.name.toLowerCase().replace(/\.[^.]+$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'picture';
+  let name = base;
+  for (let i = 2; taken.includes(name); i++) name = `${base}-${i}`;
+  return name;
+};
+const addBackgrounds = files => work('those pictures', async () => {
+  const pics = files.filter(f => /\.(jpe?g|png|webp)$/i.test(f.rel));
+  if (!pics.length) { say('Backgrounds can be JPG, PNG or WebP pictures.'); return; }
+  const added = [], tall = [];
+  for (const [i, f] of pics.entries()) {
+    say(`Adding picture ${i + 1} of ${pics.length}…`);
+    let image;
+    try { image = await createImageBitmap(f.file); } catch { say(`Couldn't open ${f.rel.split('/').pop()}.`); continue; }
+    // saved as a JPEG up to 3840 pixels wide (4K): sharp on big screens without slowing the window down
+    const scale = Math.min(1, 3840 / image.width), canvas = document.createElement('canvas');
+    canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    if (image.width / image.height < 1.3) tall.push(f.rel.split('/').pop());
+    const jpeg = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', 0.9));
+    const name = photoName({name: f.rel.split('/').pop()}, [...backgrounds, ...added]);
+    await upload('bg', `${name}.jpg`, jpeg);
+    added.push(name);
+  }
+  if (!added.length) return;
+  const {names} = await (await fetch('bg/list.json', {cache: 'no-store'})).json();
+  bgList(names); window.gizmoScenes(names); window.gizmoScenes.use(added[added.length - 1]);
+  say(`Added ${added.length} background${added.length > 1 ? 's' : ''}.` + (tall.length
+    ? ` ${tall.join(', ')} ${tall.length > 1 ? 'are' : 'is'} not wide, so ${tall.length > 1 ? 'they fill' : 'it fills'} the conversation box instead of the window.` : ''));
+});
+dropZone($('bgdrop'), 'bgfile', addBackgrounds);
+fetch('bg/list.json', {cache: 'no-store'}).then(r => r.json()).then(({names}) => bgList(names)).catch(() => {});
 // Ctrl+V a screenshot (or a copied picture file) anywhere outside a settings box: it's attached to the conversation
 document.addEventListener('paste', e => {
   if (e.target.closest?.('textarea, #side input')) return;

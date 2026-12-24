@@ -71,6 +71,10 @@ a{color:inherit;font-weight:600}
 .drop.over{border-color:var(--accent);color:var(--ink);background:rgba(255,107,74,.08)}
 .drop input{min-height:0;border:0;padding:0;background:none;margin-top:8px;font-size:14px}
 .drop .pick{display:block;margin-top:8px;font-size:14px}
+#bglist{list-style:none;padding:0;margin:12px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+#bglist li{font-size:13px}#bglist img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block}
+#bglist .row{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px}
+#bglist button{font-size:12px;padding:4px 8px;min-height:0}#bglist button.sure{background:#b3261e;color:#fff;border-color:#b3261e}
 .prog{margin-top:10px}.prog progress{width:100%;height:12px;accent-color:var(--accent)}.prog span{display:block;margin-top:4px;font-size:13px;color:var(--ink)}
 .list{list-style:none;padding:0;margin:8px 0 0}
 .list li{display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--line)}
@@ -146,6 +150,13 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
       <div class="row"><button class="quiet" id="quit">Quit Gizmo</button></div>
       <p class="hint">Closing this window quits Gizmo too. Either way, the AI model is unloaded from Ollama so it stops using memory.</p>
     </div>
+    <div class="card" id="bgcard">
+      <h2>Backgrounds</h2>
+      <div class="drop" id="bgdrop">Drop <b>pictures</b> here to add them as backgrounds. Wide ones (16:9 or wider) fill the window best.
+        <label class="pick">Choose pictures <input type="file" id="bgfile" accept="image/jpeg,image/png,image/webp" multiple aria-label="Choose background pictures"></label></div>
+      <ul id="bglist" aria-label="Your backgrounds"></ul>
+      <p class="hint">Delete asks you to click a second time, and the picture goes to the Recycle Bin (Trash on a Mac), so you can get it back.</p>
+    </div>
     <div class="card" id="kcard" hidden>
       <h2>Skills and knowledge</h2>
       <div class="drop" id="skilldrop">Drop <b>skill folders</b> here, each with a SKILL.md.
@@ -220,19 +231,24 @@ function show() {
   };
   img.src = url;
 }
-fetch('bg/list.json').then(r => r.json()).then(({names}) => {
+const label = n => n.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+function scenes(names) {  // fill the picture list; Settings calls this again after adding or deleting one
+  pick.replaceChildren();
   pick.hidden = !names.length;  // no photos: the plain colour background
-  if (!names.length) return;
-  for (const n of names) pick.append(new Option(n.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(' '), n));
+  if (!names.length) { bg.style.backgroundImage = talk.style.backgroundImage = ''; return; }
+  for (const n of names) pick.append(new Option(label(n), n));
   if (!names.includes(theme)) theme = names.includes('helicopter') ? 'helicopter' : names[0];
-pick.value = theme;
+  pick.value = theme;
+  show();
+}
 pick.onchange = () => {
   theme = pick.value;
   try { localStorage.setItem('gizmo-scene', theme); } catch {}
   show();
 };
-show();
-}).catch(() => { pick.hidden = true; });
+window.gizmoScenes = Object.assign(scenes, {label, use: n => { pick.value = theme = n; pick.onchange(); }});
+fetch('bg/list.json').then(r => r.json()).then(({names}) => scenes(names))
+  .catch(() => { pick.hidden = true; });
 const main = document.getElementById('main');
 for (const [id, cls, key] of [['sideBtn', 'closed', 'gizmo-side'], ['histBtn', 'nohist', 'gizmo-hist']]) {  // panels that fold away
   const b = document.getElementById(id);

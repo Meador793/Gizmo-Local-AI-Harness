@@ -1,5 +1,6 @@
 """Gizmo: a friendly assistant you type or talk to. Runs on this computer with Ollama."""
 import json
+import os
 import queue
 import time
 from contextlib import nullcontext
@@ -21,8 +22,44 @@ MODEL = skills.SETTINGS.get("model") or "qwen3.5:4b-q4_K_M"
 NAME = skills.SETTINGS.get("name") or "Gizmo"
 RATE, FRAME = 16000, 1280  # 80 ms frames
 KEEP = "30m"  # Gizmo unloads the model when it quits; this frees it even if Gizmo crashes
-CONTEXT = 250000  # most tokens Gizmo reads at once, or the model's own limit if smaller
-RECENT = 10  # fewer is faster; past messages the model sees each turn
+CONTEXT = 1_000_000  # most tokens Gizmo reads at once: less if the model or this computer's memory can't hold it
+REMOTE_CONTEXT = 250_000  # a brain on another computer: its memory can't be checked from here
+
+
+def memory_bytes():
+    """This computer's RAM, or 0 if it can't be told."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                            ("free", ctypes.c_ulonglong), *[(f"x{i}", ctypes.c_ulonglong) for i in range(5)]]
+            s = Status(length=ctypes.sizeof(Status))
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+            return s.total
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def fitting_context(modelinfo, model_bytes, ram):
+    """The longest context that fits: the model's own limit, CONTEXT, and what this computer's memory holds once the
+    model is loaded, leaving 6 GB for Windows or macOS and other apps. Ollama sets aside memory for every token of
+    context up front (2 values per layer per attention head), so too much would leave no room to run."""
+    arch = modelinfo.get("general.architecture", "")
+    trained = [v for k, v in modelinfo.items() if k.endswith(".context_length")]
+    best = min([CONTEXT, *trained])
+    layers, kv_heads = modelinfo.get(f"{arch}.block_count"), modelinfo.get(f"{arch}.attention.head_count_kv")
+    head = modelinfo.get(f"{arch}.attention.key_length") or (
+        (modelinfo.get(f"{arch}.embedding_length") or 0) // max(modelinfo.get(f"{arch}.attention.head_count") or 1, 1))
+    if isinstance(kv_heads, list):  # some models list a count per layer
+        kv_heads = max(kv_heads)
+    if ram and layers and kv_heads and head:
+        per_token = 2 * layers * kv_heads * head * 2  # keys and values, 16-bit
+        spare = ram - model_bytes - 6e9
+        best = min(best, int(max(spare, 0) // per_token))
+    return max(8192, best // 1024 * 1024)
 SYSTEM = (f"You are {NAME}, a friendly assistant. Give "
           "the short summary by default: one or two short sentences in easy everyday words, with no "
           "lists, symbols or emoji. Give more detail only when asked. "
@@ -157,9 +194,13 @@ def main():
     # fail now if Ollama is unreachable or the model is missing; older Ollama lists no abilities
     info = brain.show(MODEL)
     caps = set(info.capabilities or []) or {"tools", "thinking"}
-    # older Ollama doesn't cap the context at what the model was trained for, and a bigger one only wastes memory
-    trained = [v for k, v in (info.modelinfo or {}).items() if k.endswith(".context_length")]
-    context = min([CONTEXT, *trained])
+    if skills.SETTINGS.get("brain"):  # another computer's memory can't be measured from here
+        trained = [v for k, v in (info.modelinfo or {}).items() if k.endswith(".context_length")]
+        context = min([REMOTE_CONTEXT, *trained])
+    else:
+        size = next((m.size or 0 for m in brain.list().models if m.model == MODEL), 0)
+        context = fitting_context(dict(info.modelinfo or {}), size, memory_bytes())
+    print(f"Context: {context:,} tokens (as much as {MODEL} and this computer's memory allow, up to 1,000,000)")
     # Thinking is off unless turned on in the app: it makes a small model much slower to answer.
     no_think = {"think": bool(skills.SETTINGS.get("think"))} if "thinking" in caps else {}
 
@@ -226,7 +267,7 @@ def main():
         """The instructions and options for a turn. Without tools they stay the same, so Ollama reuses its reading."""
         if text and skills.ATTACHED:  # a picture pasted or attached just now is read before the answer
             skills.prepare_knowledge(describe)
-        files = skills.attached_text()
+        files = skills.attached_text(limit=context)  # attached files may use up to a quarter of the context (4 letters a token)
         prompt = system + (f"\nThe user attached these files. Use them when they help:\n{files}" if files else "")
         if text:  # the user's reply shows how the lessons used last time did; then pick the ones that fit this message
             lessons.score(used_lessons, text)
@@ -316,10 +357,21 @@ def main():
             print("You:", text)
         return text
 
+    def earlier(prompt, text):
+        """As much of the conversation as fits in the context, newest first: about 4 letters to a token, with room
+        kept for the reply and the tools' results."""
+        room = context - (len(prompt) + len(text)) // 4 - min(context // 4, 32_000)
+        kept = []
+        for m in reversed(history):
+            room -= len(m["content"]) // 4 + 8
+            if room < 0:
+                break
+            kept.append(m)
+        return kept[::-1]
+
     def reply(text):
         prompt, extra = request(text)
-        messages = [{"role": "system", "content": prompt}, *history[-RECENT:],
-                    {"role": "user", "content": text}]
+        messages = [{"role": "system", "content": prompt}, *earlier(prompt, text), {"role": "user", "content": text}]
         said, worked = [], 0
         steps = 50 if agent else 25
         for _ in range(steps):  # tool calls, then the answer: building something can take many steps
