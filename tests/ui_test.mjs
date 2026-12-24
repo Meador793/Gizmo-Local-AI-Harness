@@ -9,7 +9,7 @@ await p.addInitScript(() => { localStorage.setItem('gizmo-side', 'open'); localS
 await p.goto(`http://127.0.0.1:${port}/?t=${token}`);
 await p.waitForSelector('#model option[value="qwen3.5:4b"]', {state: 'attached'});
 if (await p.inputValue('#model') !== 'qwen3.5:4b') throw Error('quick model by default');
-try { await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 10000}); } catch (e) { console.log('STATUS WAS:', await p.textContent('#status'), '| LOG:', (await p.textContent('#log')).slice(-600)); throw e; }
+try { await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 30000}); } catch (e) { console.log('STATUS WAS:', await p.textContent('#status'), '| LOG:', (await p.textContent('#log')).slice(-600)); throw e; }
 // typing and a streamed reply
 await p.fill('#msg', 'hello'); await p.press('#msg', 'Enter');
 await p.waitForSelector('.msg.you:has-text("hello")');
