@@ -10,7 +10,7 @@ if (-not $Source) {
   $tmp = Join-Path $env:TEMP 'gizmo-download'
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force $tmp | Out-Null
-  Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Meador793/gizmo-desktop/raw/main/downloads/Gizmo-Windows.zip' -OutFile (Join-Path $tmp 'Gizmo.zip')
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Meador793/Gizmo-Local-AI-Harness/raw/main/downloads/Gizmo-Windows.zip' -OutFile (Join-Path $tmp 'Gizmo.zip')
   Expand-Archive (Join-Path $tmp 'Gizmo.zip') -DestinationPath $tmp -Force
   $Source = Join-Path $tmp 'Gizmo\app'
 }
