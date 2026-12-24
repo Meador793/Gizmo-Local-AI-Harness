@@ -244,7 +244,7 @@ def main():
     else:
         size = next((m.size or 0 for m in brain.list().models if m.model == MODEL), 0)
         context = fitting_context(dict(info.modelinfo or {}), size, memory_bytes())
-    print(f"Context: {context:,} tokens (as much as {MODEL} and this computer's memory allow, up to 1,000,000)")
+    print(f"Context: up to {context:,} tokens, growing with the conversation (as much as {MODEL} and this computer's memory allow, up to 1,000,000)")
     pace = Pace(MODEL, size, MEMORY.with_name("pace.json"))
 
     def loaded():
@@ -300,7 +300,11 @@ def main():
             print("@@mcp " + json.dumps(mcp_host.STATUS), flush=True)
 
     threading.Thread(target=connect, daemon=True).start()
-    system = SYSTEM + (f"\nYou can build things in the workspace folder ({skills.WORKSPACE}) with list_files, read_file, "
+    # Reading instructions is most of the wait on a computer without a strong graphics card, so plain talk gets the short
+    # ones, and the long ones come along only with the tools they're about.
+    system = SYSTEM + ("\nWhen asked, you can also make diagrams, web pages, documents, tables, live dashboards and edited "
+                       "copies of pictures, and look things up.")
+    with_tools = (f"\nYou can build things in the workspace folder ({skills.WORKSPACE}) with list_files, read_file, "
                        "edit_file (small changes), write_file (new or whole files) and run_command, and use tools from the user's MCP servers. Work step by step, check "
                        "your work, and keep going until it's done. The user approves each change. "
                        "To read, scrape or research web pages, use Firecrawl's tools; use Apify only for specific platforms such "
@@ -320,38 +324,51 @@ def main():
                    "## headings, - bullets, **bold** and | tables |. The app gives each section and category its own color.")
     agent = bool(skills.SETTINGS.get("agent"))
     if agent:  # the loop from "How to Build an Agent": act, look at the result, act again, until the task is done
-        system += ("\nAgent mode is on: treat each request as a task. Look before you change anything (list_files, "
+        with_tools += ("\nAgent mode is on: treat each request as a task. Look before you change anything (list_files, "
                    "read_file), make one change at a time with edit_file, run the code with run_command to check it, "
                    "read any error and fix it, and keep going without waiting for the user until the task is done. "
                    "Then say in a few lines what you changed.")
     if skill_names := skills.skill_list():
-        system += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
+        with_tools += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
                    + "\n".join(f"- {name}: {desc}" for name, desc in skill_names))
 
     import lessons
     print("Lessons:", lessons.consolidate())  # merge, promote and retire before the first message
-    used_lessons = []
+    used_lessons, last_tools = [], []
+    size_now = 16_384
+
+    def room(messages, tools=()):
+        """The context size for a request: small, because Ollama sets aside memory for all of it and a big one is slow
+        even when empty. It doubles when a conversation outgrows it, up to what the model and memory allow."""
+        nonlocal size_now
+        need = sum(len(m["content"]) / 3.5 + 1500 * len(m.get("images", [])) for m in messages) + 200 * len(tools) + 5000
+        while size_now < need and size_now < context:
+            size_now *= 2
+        size_now = min(size_now, context)
+        return {"num_ctx": size_now}
 
     def request(text=""):
-        """The instructions and options for a turn. Without tools they stay the same, so Ollama reuses its reading."""
-        prompt = system
+        """The instructions, options and lessons for a turn. Ollama reuses what it read last time up to the first change,
+        so the instructions stay the same whenever they can and the lessons go with the message instead."""
+        learned = ""
         if text:  # the user's reply shows how the lessons used last time did; then pick the ones that fit this message
             lessons.score(used_lessons, text)
             learned, used_lessons[:] = lessons.for_message(text)
-            prompt += learned
         about = text
         if text and history and AGREED.fullmatch(text):
             about = " ".join(m["content"][-400:] for m in history[-2:]) + " " + text
         tools = skills.tools_for(about) if "tools" in caps else []  # a model you added may lack tools
+        if tools and all(t in last_tools for t in tools):
+            tools = list(last_tools)  # the same set as before, though fewer would do: nothing to reread
+        elif tools:
+            last_tools[:] = tools
         extra = {"tools": tools} if tools else {}
         extra.update(no_think)
-        # Ollama's default is only a few thousand tokens; the same size every turn, so the model never reloads
-        extra["options"] = {"num_ctx": context}
-        return prompt, extra
+        return system + (with_tools if tools else ""), extra, learned.strip()
 
     def warm_up():  # load the model and read the instructions now, so the first question doesn't wait on them
-        prompt, extra = request()
-        extra["options"] = {**extra.get("options", {}), "num_predict": 1}
+        prompt, extra, _ = request()
+        extra["options"] = {"num_ctx": size_now, "num_predict": 1}
         try:
             brain.chat(model=MODEL, messages=[{"role": "system", "content": prompt}], keep_alive=KEEP, **extra)
         except Exception as error:
@@ -426,22 +443,24 @@ def main():
             print("You:", text)
         return text
 
-    def earlier(prompt, text):
+    def earlier(prompt, text, look):
         """As much of the conversation as fits in the context, newest first: about 4 letters to a token, with room
         kept for the reply and the tools' results."""
-        room = context - (len(prompt) + len(text)) // 4 - min(context // 4, 32_000)
+        left = context - (len(prompt) + len(text)) // 4 - min(context // 4, 32_000)
         kept = []
         for m in reversed(history):
-            room -= len(m["content"]) // 4 + 8
-            if room < 0:
+            if m["role"] == "assistant":  # the reference list was for the user; the model needn't read it again
+                m = {**m, "content": re.split(r"\s*\n\n(?:## (?:References|Sources Gizmo|Nonfiction books)|No sources could be found)", m["content"])[0]}
+            left -= len(m["content"]) // 4 + 8
+            if left < 0:
                 break
             kept.append(m)
         kept = kept[::-1]
-        if "vision" in caps:  # the last pictures stay in view for a few messages, so "look again" really looks
+        if "vision" in caps and look:  # the last pictures stay in view for a few messages, so "look again" really looks
             for i in range(len(kept) - 1, max(len(kept) - 7, -1), -1):
                 names = re.search(r"\[Pictures sent with this message: (.+?)\]", kept[i]["content"]) if kept[i]["role"] == "user" else None
                 if names:
-                    seen = [f for n in names[1].split(", ") if (f := skills.KNOWLEDGE / Path(n).name).is_file()]
+                    seen = [skills.smaller(f) for n in names[1].split(", ") if (f := skills.KNOWLEDGE / Path(n).name).is_file()]
                     kept[i] = {**kept[i], **({"images": seen} if seen else {})}
                     break
         return kept
@@ -464,28 +483,34 @@ def main():
         parts = [text] + ([f"[Files sent with this message]\n{files}\n[End of files]"] if files else []) \
             + ([f"[Pictures sent with this message: {', '.join(pictures)}]"] if pictures else []) \
             + [f"[Copies you can change: {', '.join(skills.lend(names))}]"]
-        return "\n\n".join(parts), [skills.KNOWLEDGE / n for n in pictures]  # text first: saved lists show it
+        return "\n\n".join(parts), [skills.smaller(skills.KNOWLEDGE / n) for n in pictures]  # text first: saved lists show it
 
     def reply(text):
-        prompt, extra = request(text)
+        prompt, extra, learned = request(text)
         import refs
         asked, sent = text, bool(skills.ATTACHED)
         text, pictures = with_files(text)
         checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and refs.is_factual(asked)
-        sources, library = [], []
+        sources, library = [], list
         if checked:
             print("Reading sources to check this against…", flush=True)
+            if skills.APP:
+                print("@@step " + json.dumps({"load": 0, "wait": refs.WAIT / 2, "words": 10, "doing": "Looking up sources"}), flush=True)
             about = asked
             if len(asked.split()) < 9 and re.search(r"\b(he|she|they|it|his|her|their)\b", re.sub(r"\bis it\b", "", asked, flags=re.I), re.I):  # "when was he born": look up who, too
                 before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
                 about = f"{before.split(chr(10))[0][:100]} {asked}".strip()
             sources, library = refs.lookup(about)
-        before = earlier(prompt, text)
+        look = bool(IDENTIFY.search(asked) or AGREED.fullmatch(asked)
+                    or re.search(r"\b(pictures?|photos?|images?|screenshots?|look|see|it|this|that|there)\b", asked, re.I))
+        before = earlier(prompt, text, look)
         hint = refs.notes(sources) if sources else ""
         if (pictures or any(m.get("images") for m in before)) and (IDENTIFY.search(asked) or AGREED.fullmatch(asked)):
             hint = CLUES
         if history and AGREED.fullmatch(asked):
             hint = "[The user said yes to what you offered. Do it now with your tools; don't ask again.] " + hint
+        if learned:
+            hint = f"[{learned}]\n{hint}".strip()
         messages = [{"role": "system", "content": prompt}, *before,
                     {"role": "user", "content": text + (f"\n\n{hint}" if hint else ""), **({"images": pictures} if pictures else {})}]
         said, worked = [], 0
@@ -494,7 +519,9 @@ def main():
             calls, parts = [], []
             last = messages[-1]
             seen = len(last.get("images", []))
-            pace.step(not loaded(), seen, last["content"])
+            was = size_now
+            extra["options"] = room(messages, extra.get("tools", ()))
+            pace.step(size_now != was or not loaded(), seen, last["content"])  # a new size means loading again
 
             def write(out):  # runs beside the speaking, so text streams to the app while Gizmo talks
                 full, shown, first = "", "", 0
@@ -554,7 +581,7 @@ def main():
             said.append(f"(Stopped after {steps} steps.)")
         if checked and said:  # written by code from the pages themselves; shown, not spoken
             answer = " ".join(said)
-            listed = refs.listing(answer, sources, library, bool(re.search(r"^\W*references\W*$", "".join(parts), re.I | re.M)))
+            listed = refs.listing(answer, sources, library(), bool(re.search(r"^\W*references\W*$", "".join(parts), re.I | re.M)))
             print("@@tok " + json.dumps("\n\n" + listed), flush=True)
             said.append("\n\n" + listed)
         if skills.hand_over("".join(parts)) and not said:
@@ -580,7 +607,7 @@ def main():
                "reply NONE.")
         try:
             answer = brain.chat(model=MODEL, messages=messages + [{"role": "user", "content": ask}], keep_alive=KEEP,
-                                tools=[skills.learn_lesson], options={"num_ctx": context}, **no_think).message
+                                tools=[skills.learn_lesson], options={"num_ctx": size_now}, **no_think).message
             for call in answer.tool_calls or []:
                 if call.function.name == "learn_lesson":
                     print("Reflection:", skills.run("learn_lesson", call.function.arguments))

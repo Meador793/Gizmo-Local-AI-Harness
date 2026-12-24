@@ -51,6 +51,8 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Speed: context starts at 16k and doubles when needed (`room()` in robot.py); long instructions only with tools; lessons go in the user's message and the last tool set is kept, so Ollama reuses what it has read; big pictures shrunk to 1536 px for the model; book search doesn't hold up the answer. Keep the system prompt the same between turns: any change makes the model reread everything.
+- The reply bar follows the typing: everything before the first word is its first tenth.
 - "Yes" to an offer (`AGREED`) picks tools from the offer; pictures stay in view for 3 more exchanges; picture questions get `CLUES` steps and web_search.
 - Fact checking (refs.py): factual questions are looked up before the answer; code, never the model, writes the APA list. Setting `references`, on by default. Wikipedia and its copies are never sources (`NOT_SOURCES` in skills.py). Trusted sites by topic are in `TRUSTED` (refs.py), primary sources first; PubMed, arXiv and Federal Register go through their APIs. Not yet tried against the live services.
 - Live dashboards: `make_dashboard` writes a `.dash` spec; dash.py reads the data and stamps it; web/dashboard.html draws it in a sealed frame; gizmo.js polls `/api/dashboard` (5 s files, 60 s stocks).

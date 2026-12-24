@@ -148,7 +148,7 @@ mcp_host.py ── your MCP servers from mcp.json
 Ollama ── runs the AI model on your computer
 ```
 
-- **AI:** Ollama, default model `qwen3.5:4b`, with a context of up to 1,000,000 tokens: as much as the model supports and your computer's memory can hold once the model is loaded (leaving 6 GB for everything else; Gizmo's log shows the number it picked). The model sees as much of the conversation as fits, and up to 15 files or pictures with each message. Long conversations make each reply start a little slower. Thinking is off unless you turn it on. Each message only gets the tools it's about, so small models don't call tools at random.
+- **AI:** Ollama, default model `qwen3.5:4b`, with a context that starts at 16,000 tokens, so replies start fast, and doubles as a conversation grows (each step loads the model again once), up to 1,000,000: as much as the model supports and your computer's memory can hold once the model is loaded (leaving 6 GB for everything else; Gizmo's log shows the number it picked). The model sees as much of the conversation as fits, and up to 15 files or pictures with each message. Long conversations make each reply start a little slower. Thinking is off unless you turn it on. Each message only gets the tools it's about, so small models don't call tools at random.
 - **Ears:** Silero voice detection (from openWakeWord) and [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `base.en`, on your computer. Anything that doesn't start with "Hey Gizmo" is thrown away.
 - **Voice:** [Piper](https://github.com/OHF-Voice/piper1-gpl) `en_US-lessac-medium` at a normal speaking pace.
 - **Web:** search results from DuckDuckGo. Page reading refuses local and home-network addresses.

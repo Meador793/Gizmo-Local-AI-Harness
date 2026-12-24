@@ -351,6 +351,24 @@ def attached_text(limit=24000):
     return "\n\n".join(parts)[:limit]
 
 
+def smaller(path, most=1536):
+    """A copy of a big picture, at most 1536 pixels across, for the model: a full screenshot takes it far longer to read."""
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(path) as opened:
+            if max(opened.size) <= most:
+                return path
+            copy = READ / f"{path.name}.{path.stat().st_mtime_ns}.jpg"
+            if not copy.exists():
+                READ.mkdir(parents=True, exist_ok=True)
+                image = ImageOps.exif_transpose(opened).convert("RGB")
+                image.thumbnail((most, most))
+                image.save(copy, quality=90)
+        return copy
+    except Exception:  # not a picture Pillow knows: the model gets it as it is
+        return path
+
+
 def skill_list():
     """(name, description) of each skill folder that has a SKILL.md."""
     found = []

@@ -123,24 +123,25 @@ let job = null;
 const ease = x => x < .8 ? x : 1 - .2 * Math.exp(-(x - .8) / .2);  // on time up to 80%, then ever slower
 function progress() {
   if (!job) return;
-  const now = Date.now(), {load, wait, words, from, at, first, letters} = job;
+  const now = Date.now(), {load, wait, words, from, at, first, letters, doing} = job;
   if (!job.paused) {
-    const early = (now - at) / 1000, write = Math.max(words * .15, 1), share = (load + wait) / (load + wait + write);
+    // the bar follows the typing: everything before the first word is only its first tenth, however long it takes
+    const early = (now - at) / 1000, share = doing ? .05 : .1;
     const part = first ? share + (1 - share) * ease(letters / 4 / words) : share * ease(early / (load + wait));
     job.pct = Math.max(job.pct, Math.min(99, from + (99 - from) * part));
-    job.doing = first ? 'Writing' : early < load ? 'Loading the model' : 'Reading and thinking';
+    job.now = first ? 'Writing' : doing ? doing : early < load ? 'Loading the model' : 'Reading and thinking';
   }
   const pct = Math.floor(job.pct), s = Math.floor((now - job.began) / 1000);
   replyFill.style.width = job.pct + '%';
   replyBar.setAttribute('aria-valuenow', pct);
-  saying.textContent = `About ${pct}% · ${job.paused ? 'Waiting for your answer' : job.doing} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  saying.textContent = `About ${pct}% · ${job.paused ? 'Waiting for your answer' : job.now} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const chat = $('chat');
   if (chat.lastElementChild !== replyBar) { chat.append(replyBar); chat.scrollTop = chat.scrollHeight; }  // under the newest words
 }
 function step(plan) {  // the model starts on something: the first go, or the next one after a tool
   const old = job;
   if (!old) job = {began: Date.now(), pct: 0, tick: setInterval(progress, 200)};
-  Object.assign(job, plan, {from: job.pct, at: Date.now(), first: false, letters: 0, paused: false});
+  Object.assign(job, {doing: ''}, plan, {from: job.pct, at: Date.now(), first: false, letters: 0, paused: false});
   replyBar.classList.remove('done'); progress();
 }
 function finished() {

@@ -5,9 +5,10 @@ import json
 import re
 import time
 import urllib.parse
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 
-WAIT = 9  # seconds to spend looking things up before answering without
+WAIT = 7  # the most seconds to spend looking things up before answering without
+READ = 700  # letters of each source the model reads: every extra page of text makes it slower to start
 FACT = re.compile(r"^\W*(who|whom|whose|what|when|where|why|how|which|is|are|was|were|does|do|did|can|could|has|have|will|"
                   r"should)('s|'re)?\b|\?\s*$|\b(explain|tell me (about|why|how)|facts?|history|define|meaning of|"
                   r"differences? between|compare|is it true|true that|fact.?check|how to|causes? of|evidence|research|studies)\b", re.I)
@@ -34,7 +35,7 @@ def keywords(text):
     return [w for w in re.findall(r"[a-z0-9']+", text.lower()) if w not in SMALL and len(w) > 1]
 
 
-def passage(text, words, size=1400):
+def passage(text, words, size=READ):
     """The part of a page that is about the question, so a small model reads little and reads the right thing."""
     pieces = [text[i:i + size // 2] for i in range(0, min(len(text), 60000), size // 2)] or [""]
     best = sorted(range(len(pieces)), key=lambda i: -sum(pieces[i].lower().count(w) > 0 for w in words))[:2]
@@ -139,7 +140,7 @@ def pages(question, words):
     scope = " OR ".join(f"site:{site}" for site in sites[:6] or [".gov", ".edu"])
     pool = ThreadPoolExecutor(10)
     searches = [pool.submit(skills.search_results, q) for q in (f"{question} ({scope})", question)]
-    wait(searches, timeout=4)
+    wait(searches, timeout=3)
     links, hosts = [], set()
     for title, snippet, url in (r for s in searches if s.done() and not s.exception() for r in s.result()):
         host = (urllib.parse.urlparse(url).hostname or "").removeprefix("www.")
@@ -150,7 +151,14 @@ def pages(question, words):
         print("References:", searches[0].exception())
     trusted = sorted((x for x in links if x[0] is not None), key=lambda x: x[0])[:5]
     jobs = [(r, pool.submit(skills.page, url)) for r, url in trusted + [x for x in links if x[0] is None][:3]]
-    wait([j for _, j in jobs], timeout=WAIT - 4)
+    good, trust = 0, {j: r is not None for r, j in jobs}
+    try:
+        for job in as_completed(trust, timeout=WAIT - 3.5):
+            good += trust[job] and not job.exception()
+            if good == 2:  # enough to answer from: don't wait for the slowest site
+                break
+    except TimeoutError:
+        pass
     pool.shutdown(wait=False, cancel_futures=True)
     found = {True: [], False: []}
     for r, job in jobs:
@@ -192,7 +200,7 @@ def pubmed(words):
                                   "volume": a.findtext(".//JournalIssue/Volume") or "", "issue": a.findtext(".//JournalIssue/Issue") or "",
                                   "pages": a.findtext(".//MedlinePgn") or "",
                                   "url": f"https://doi.org/{doi}" if doi else f"https://pubmed.ncbi.nlm.nih.gov/{number}/"}),
-                        "text": text[:1400], "trusted": True})
+                        "text": text[:READ], "trusted": True})
     return out[:2]
 
 
@@ -210,7 +218,7 @@ def arxiv(words):
         if number and about(words, title, text):
             out.append({**finish({"title": title, "names": [person(x.text or "") for x in e.iter(at + "name")], "date": (e.findtext(at + "published") or "")[:4],
                                   "site": "arXiv", "note": f" (arXiv:{number})", "url": f"https://arxiv.org/abs/{number}"}),
-                        "text": "(A preprint: other scientists may not have checked it yet.) " + text[:1400], "trusted": True})
+                        "text": "(A preprint: other scientists may not have checked it yet.) " + text[:READ], "trusted": True})
     return out[:1]
 
 
@@ -221,7 +229,7 @@ def federal_register(words):
         [("conditions[term]", " ".join(words[:6])), ("per_page", 5), ("order", "relevance")]
         + [("fields[]", f) for f in ("title", "abstract", "publication_date", "html_url", "agencies")])))
     return [{**finish({"title": d["title"], "names": [(d.get("agencies") or [{}])[-1].get("name") or ""], "date": d["publication_date"],
-                       "site": "Federal Register", "url": d["html_url"]}), "text": d["abstract"][:1400], "trusted": True}
+                       "site": "Federal Register", "url": d["html_url"]}), "text": d["abstract"][:READ], "trusted": True}
             for d in found.get("results") or [] if d.get("abstract") and about(words, d["title"], d["abstract"])][:1]
 
 
@@ -246,21 +254,30 @@ def books(words):
 
 
 def lookup(question):
-    """(pages and papers read, books found) for a question; empty lists when offline or nothing fits."""
+    """(pages and papers read, a function giving the books found) for a question; both empty when offline or nothing fits.
+    Books are only listed under the answer, so the answer doesn't wait for that search."""
     words, kinds = keywords(question), topics(question)
     pool = ThreadPoolExecutor(5)
     services = [f for f, wanted in ((pubmed, {"health"}), (arxiv, {"science", "tech"}), (federal_register, {"law"})) if words and wanted & set(kinds)]
-    jobs = [pool.submit(books, words), pool.submit(pages, question[:200], words), *(pool.submit(f, words) for f in services)]
+    shelf = pool.submit(books, words)
+    jobs = [pool.submit(pages, question[:200], words), *(pool.submit(f, words) for f in services)]
     wait(jobs, timeout=WAIT)
-    pool.shutdown(wait=False, cancel_futures=True)
+    pool.shutdown(wait=False)
     for job in jobs:
         if job.done() and job.exception():
             print("References:", job.exception())
-    library, read, *papers = [job.result() if job.done() and not job.exception() else [] for job in jobs]
+    def library():
+        try:
+            return shelf.result(timeout=2)
+        except Exception as error:
+            print("References: books:", error or "too slow")
+            return []
+
+    read, *papers = [job.result() if job.done() and not job.exception() else [] for job in jobs]
     papers = [s for group in papers for s in group]
     if papers:  # primary sources first; an ordinary web page isn't needed beside them
         read = [s for s in read if s["trusted"]]
-    return list({s["url"]: s for s in papers + read}.values())[:4], library
+    return list({s["url"]: s for s in papers + read}.values())[:3], library
 
 
 def notes(sources):

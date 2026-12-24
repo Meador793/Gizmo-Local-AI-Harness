@@ -51,6 +51,33 @@ class Engine(unittest.TestCase):
         self.assertIn("Self-test passed.", out.stdout, out.stdout + out.stderr)
 
 
+class Speed(unittest.TestCase):
+    def test_big_pictures_are_shrunk_for_the_model_only(self):
+        from PIL import Image
+        skills.KNOWLEDGE.mkdir(exist_ok=True)
+        big, small = skills.KNOWLEDGE / "big.png", skills.KNOWLEDGE / "small.png"
+        Image.new("RGB", (3840, 2160), "blue").save(big)
+        Image.new("RGB", (800, 600), "blue").save(small)
+        before = big.read_bytes()
+        with Image.open(skills.smaller(big)) as seen:
+            self.assertEqual(seen.size, (1536, 864))
+        self.assertEqual((skills.smaller(small), big.read_bytes()), (small, before))
+
+    def test_a_long_conversation_gets_more_room_and_the_same_tools_are_kept(self):
+        """The context starts small and doubles as needed; a turn needing fewer of the same tools changes nothing."""
+        (APP / "memory.json").write_text(json.dumps([{"role": r, "content": "word " * 9000} for r in ("user", "assistant")]))
+        start, end = SCRIPT.index("turns = ["), SCRIPT.index("def typed(")
+        script = SCRIPT[:start] + 'turns = [("fix the typo in the report file", ["note.txt"]), ("show me a chart", []), ("hello there", [])]\n' + SCRIPT[end:]
+        done = subprocess.run([sys.executable, "-c", script], cwd=APP, capture_output=True, text=True, timeout=60)
+        for f in ("memory.json", "pace.json"):
+            (APP / f).unlink(missing_ok=True)
+        part = lambda name: json.loads(next(x for x in done.stdout.splitlines() if x.startswith(name + " "))[len(name) + 1:])
+        self.assertEqual({s for s, _ in part("SIZES")}, {32768}, done.stdout[-2000:] + done.stderr)
+        tools = [k[0] for k in part("KIT")]
+        self.assertEqual(tools[0], tools[2])
+        self.assertEqual(tools[-1], [])
+
+
 class Context(unittest.TestCase):
     """Up to a million tokens, but never more than the model knows or this computer's memory can hold."""
 
@@ -239,7 +266,8 @@ class References(unittest.TestCase):
         skills.web, self.net.getaddrinfo = self.real
 
     def test_the_list_is_written_from_the_pages_themselves(self):
-        pages, books = self.refs.lookup("Why is the sky blue?")
+        pages, library = self.refs.lookup("Why is the sky blue?")
+        books = library()
         self.assertEqual({s["short"] for s in pages}, {"Smith, 2024"})  # not Wikipedia or Reddit
         self.assertNotIn("wikipedia", skills.web_search("sky").lower())
         self.assertEqual(self.refs.topics("Why is the sky blue?"), ["science"])
@@ -295,7 +323,8 @@ class References(unittest.TestCase):
         def down(url):
             raise OSError("no internet")
         skills.web = down
-        self.assertEqual(self.refs.lookup("Why is the sky blue?"), ([], []))
+        sources, library = self.refs.lookup("Why is the sky blue?")
+        self.assertEqual((sources, library()), ([], []))
 
     def test_only_questions_about_the_world_are_looked_up(self):
         for yes in ("Why is the sky blue?", "explain how vaccines work", "Is it true that honey never spoils", "who invented the telephone"):
@@ -391,12 +420,13 @@ SCRIPT = r"""
 import builtins, sys, types, json
 from types import SimpleNamespace as N
 from pathlib import Path
-seen, kit = [], []
+seen, kit, sizes = [], [], []
 def answer(**k):
     if not k.get("stream"):
         return N(message=N(content="", tool_calls=None))
     last = k["messages"][-1]
     seen.append(last["content"])
+    sizes.append([k["options"]["num_ctx"], len(k["messages"][0]["content"])])
     kit.append([sorted(getattr(t, "__name__", "") for t in k.get("tools", [])), [len(m.get("images", [])) for m in k["messages"] if m["role"] == "user"]])
     if last["role"] == "user" and "fix the typo" in last["content"]:
         call = N(function=N(name="edit_file", arguments={"path": "attached/note.txt", "old_str": "teh", "new_str": "the"}))
@@ -421,7 +451,7 @@ skills.APP = True; skills.SETTINGS.update(listen=False, speak=False); skills.lis
 skills.allowed = lambda tid, name: True
 skills.KNOWLEDGE.mkdir(exist_ok=True); (skills.KNOWLEDGE / "note.txt").write_text("teh end")
 import refs
-refs.lookup = lambda q: ([{**refs.finish({"title": "Tea", "author": "Ann Lee", "date": "2020-01-02", "site": "Tea Org", "url": "https://t.example"}), "text": "Tea is a leaf."}], [])
+refs.lookup = lambda q: ([{**refs.finish({"title": "Tea", "author": "Ann Lee", "date": "2020-01-02", "site": "Tea Org", "url": "https://t.example"}), "text": "Tea is a leaf."}], list)
 turns = [("fix the typo", ["note.txt"]), ("draw a flowchart", []), ("thanks", []), ("What is tea made of?", [])]
 def typed(timeout=None):
     if not turns: raise KeyboardInterrupt
@@ -431,6 +461,7 @@ try: robot.main()
 except KeyboardInterrupt: pass
 print("SEEN", json.dumps(seen))
 print("KIT", json.dumps(kit))
+print("SIZES", json.dumps(sizes))
 """
 
 
@@ -451,11 +482,14 @@ class Conversation(unittest.TestCase):
         first = next(i for i, x in enumerate(lines) if x.startswith("@@file "))
         self.assertLess(first, lines.index("@@end"))  # under the answer it belongs to, before Gizmo is Ready again
         steps = [json.loads(x[7:]) for x in lines if x.startswith("@@step ")]
-        self.assertEqual(len(steps), 5)  # one before each time the model is asked: the edit took two
+        self.assertEqual(len(steps), 6)  # one before each time the model is asked: the edit took two
         self.assertGreater(steps[0]["load"], 0)  # not in memory yet
         self.assertLess(steps[3]["wait"], steps[0]["wait"])  # it answered fast, so the next estimate is shorter
         (APP / "pace.json").unlink()
         seen = json.loads(next(x for x in lines if x.startswith("SEEN "))[5:])
+        sizes = json.loads(next(x for x in lines if x.startswith("SIZES "))[6:])
+        self.assertEqual({s for s, _ in sizes}, {16384})  # small talk doesn't set aside room for a whole book
+        self.assertLess(sizes[3][1], sizes[0][1] / 2)  # "thanks" gets the short instructions
         self.assertIn("(Lee, 2020) Tea\nTea is a leaf.", seen[4])
         self.assertNotIn("Tea is a leaf", seen[2])
         self.assertIn("[Copies you can change: attached/note.txt]", seen[0])
