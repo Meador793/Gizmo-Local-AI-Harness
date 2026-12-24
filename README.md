@@ -197,4 +197,4 @@ To rebuild the three downloads, run `./build-release.sh` and copy `dist/*.zip` i
 
 ## License
 
-[MIT](LICENSE) for Gizmo's own code. The bundled [icm-architect](https://github.com/RinDig/icm-architect) skill is by Jake Van Clief (RinDig), MIT licensed (its own `LICENSE` is in `app/skills/icm-architect`). The libraries and models it installs keep their own licenses: for example, the Piper voice library is GPL-3.0-or-later, and the AI model, voice and speech models each have their own terms.
+[Apache 2.0](LICENSE) for Gizmo's own code. The bundled [icm-architect](https://github.com/RinDig/icm-architect) skill is by Jake Van Clief (RinDig), MIT licensed (its own `LICENSE` is in `app/skills/icm-architect`). The libraries and models it installs keep their own licenses: for example, the Piper voice library is GPL-3.0-or-later, and the AI model, voice and speech models each have their own terms.
