@@ -48,6 +48,7 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Model copy shows a percentage bar (and size); a missing Ollama gives a clear message on import.
 - Split GGUF models (-00001-of-0000N) import: pieces uploaded with their numbers, the server writes the Modelfile itself.
 - Model import: Folder button, vision files found by their GGUF header, one model version per folder (Q4_K_M first).
 - Repo renamed to Gizmo-Local-AI-Harness; all links updated.

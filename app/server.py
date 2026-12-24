@@ -454,8 +454,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "bad model"})
             source = "\n".join(f"FROM ./{n}" for n in pieces + (["mmproj.gguf"] if (folder / "mmproj.gguf").exists() else []))
         (folder / "Modelfile").write_text(source + "\n", encoding="utf-8")
-        result = subprocess.run([ollama_command(), "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,
-                                text=True, errors="replace", creationflags=HIDDEN)
+        try:
+            result = subprocess.run([ollama_command(), "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,
+                                    text=True, errors="replace", creationflags=HIDDEN)
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
+            return self.send(500, {"error": "Couldn't find Ollama. Install it from ollama.com, then add the model again."})
         for line in (result.stdout + result.stderr).splitlines()[-20:]:
             broadcast(line)
         shutil.rmtree(folder, ignore_errors=True)  # our copy; Ollama keeps its own

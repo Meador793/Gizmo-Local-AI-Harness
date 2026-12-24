@@ -123,6 +123,22 @@ const kinds = await p.evaluate(async () => {
           await ggufKind(new File(['not a model'], 'y.gguf'))];
 });
 if (kinds.join() !== 'eyes,model,') throw Error('gguf kinds: ' + kinds);
+// copying a model shows a percentage bar, then hides it when done
+await p.evaluate(() => {
+  window.seen = [];
+  new MutationObserver(() => seen.push(document.querySelector('#modelprog span').textContent))
+    .observe(document.querySelector('#modelprog span'), {childList: true, characterData: true, subtree: true});
+});
+await p.setInputFiles('#pickfile', {name: 'tiny-q4_k_m.gguf', mimeType: 'application/octet-stream', buffer: Buffer.alloc(3e6)});
+for (let i = 0; i < 100 && !(await p.evaluate(() => seen.some(s => s.startsWith('100%')))); i++) await p.waitForTimeout(100);
+const seen = await p.evaluate(() => seen);
+if (!seen.some(s => /^100% · 3 MB of 3 MB$/.test(s))) throw Error('no progress: ' + seen.join(' | '));
+for (let i = 0; i < 100 && !(await p.evaluate(() => document.querySelector('#modelprog').hidden)); i++) await p.waitForTimeout(100);
+if (!(await p.evaluate(() => document.querySelector('#modelprog').hidden))) throw Error('progress bar stayed up');
+// the 3 MB file isn't a real model, so the import ends in a clear message: no Ollama here, or Ollama refusing it
+const ended = s => /Couldn't find Ollama|Gizmo said no/.test(s);
+for (let i = 0; i < 100 && !ended(await p.textContent('#status')); i++) await p.waitForTimeout(100);
+if (!ended(await p.textContent('#status'))) throw Error('import did not finish: ' + await p.textContent('#status'));
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));

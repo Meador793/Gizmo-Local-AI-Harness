@@ -264,6 +264,26 @@ async function gather(entry, path = '') {
 }
 const slug = s => s.toLowerCase().replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'my-model';
 const upload = (kind, path, file) => api(`upload?kind=${kind}&path=${encodeURIComponent(path)}`, file, true);
+// the same upload, reporting how many bytes have gone so far (fetch can't, XMLHttpRequest can)
+const sendFile = (kind, path, file, progress) => new Promise((ok, no) => {
+  const x = new XMLHttpRequest();
+  x.open('POST', `/api/upload?kind=${kind}&path=${encodeURIComponent(path)}`);
+  x.setRequestHeader('X-Gizmo', KEY);
+  x.upload.onprogress = e => progress(e.loaded);
+  x.onload = () => x.status < 300 ? ok() : no(new Error(`Gizmo said no (${x.status}).`));
+  x.onerror = () => no(new Error('The copy stopped. Try again.'));
+  x.send(file);
+});
+const size = n => n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(n < 1e10 ? 2 : 1)} GB`;
+function bar(part, of, text) {  // part/of: a percentage bar; part null: Ollama is working, no percentage to show
+  const box = $('modelprog');
+  box.hidden = of === undefined;
+  if (box.hidden) return;
+  const pct = part === null ? null : Math.floor(part / of * 100);
+  box.querySelector('progress').value = pct ?? '';
+  if (pct === null) box.querySelector('progress').removeAttribute('value');
+  box.querySelector('span').textContent = pct === null ? text : `${pct}% · ${size(part)} of ${size(of)}`;
+}
 async function work(what, fn) {  // one import at a time
   if (busy) { say('Wait for the last item to finish.'); return; }
   busy = true;
@@ -359,9 +379,19 @@ const addModels = files => work('that model', async () => {
   if (!jobs.length) { if (!Object.keys(groups).length) say('No model found. Drop a .gguf file, or a folder holding .gguf or .safetensors files.'); return; }
   for (const [name, parts, from, sees] of jobs) {
     say(`Copying ${name}… big models take a few minutes.`);
-    for (const [file, rel] of parts) await upload('models', `${name}/${rel}`, file);
-    say(`Adding ${name} to Ollama…`);
-    await api('import-model', {name, from});
+    const total = parts.reduce((n, [file]) => n + file.size, 0) || 1;
+    let done = 0;
+    try {
+      bar(0, total);
+      for (const [file, rel] of parts) {
+        await sendFile('models', `${name}/${rel}`, file, sent => bar(Math.min(done + sent, total), total));
+        done += file.size;
+      }
+      bar(total, total);
+      say(`Adding ${name} to Ollama…`);
+      bar(null, total, 'Adding to Ollama… this can take a minute');
+      await api('import-model', {name, from});
+    } finally { bar(); }
     await refresh();
     $('model').value = name;
     await saveSettings();
