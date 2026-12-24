@@ -5,6 +5,8 @@ $ProgressPreference = 'SilentlyContinue'
 $G = Join-Path $env:USERPROFILE 'Gizmo'
 # Run as one line in PowerShell (irm ... | iex), it fetches Gizmo itself. Keeping the installer out of the zip
 # keeps antivirus from mistaking the zip for malware.
+# Run from an unzipped Gizmo folder (right-click, Run with PowerShell): install from the files beside it
+if (-not $Source -and $PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'server.py'))) { $Source = $PSScriptRoot }
 if (-not $Source) {
   Write-Host 'Downloading Gizmo...' -ForegroundColor Cyan
   $tmp = Join-Path $env:TEMP 'gizmo-download'
