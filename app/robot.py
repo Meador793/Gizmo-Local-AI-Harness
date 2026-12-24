@@ -163,13 +163,31 @@ def main():
     # Thinking is off unless turned on in the app: it makes a small model much slower to answer.
     no_think = {"think": bool(skills.SETTINGS.get("think"))} if "thinking" in caps else {}
 
+    def seeing_model():
+        """The brain if it can see pictures, otherwise any installed model that can (Gemma, LLaVA, Muse Glimmer...)."""
+        if "vision" in caps:
+            return MODEL
+        for m in brain.list().models:
+            try:
+                if "vision" in (brain.show(m.model).capabilities or []):
+                    return m.model
+            except Exception:
+                continue
+        return None
+
     def describe(path):
-        if "vision" not in caps:
-            print(f"Skipped {path.name}: pick a brain that can see pictures, such as qwen3.5, to read it.")
+        eyes = seeing_model()
+        if not eyes:
+            print(f"Skipped {path.name}: no installed model can see pictures. Add one, such as qwen3.5, gemma3 or "
+                  "muse-glimmer-1.5.")
             return None
-        ask = "Write out all the text in this picture exactly, then describe what it shows in a few sentences."
-        return brain.chat(model=MODEL, messages=[{"role": "user", "content": ask, "images": [path]}],
-                          **no_think).message.content
+        if eyes != MODEL:
+            print(f"Reading {path.name} with {eyes}, since {MODEL} can't see pictures.")
+        ask = ("Write out all the text in this picture exactly, then describe what it shows in detail: what is on the "
+               "screen, what is highlighted or selected, and any errors or warnings.")
+        return brain.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
+                          keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
+                          **(no_think if eyes == MODEL else {})).message.content
 
     skills.prepare_knowledge(describe)
 
@@ -206,6 +224,8 @@ def main():
 
     def request(text=""):
         """The instructions and options for a turn. Without tools they stay the same, so Ollama reuses its reading."""
+        if text and skills.ATTACHED:  # a picture pasted or attached just now is read before the answer
+            skills.prepare_knowledge(describe)
         files = skills.attached_text()
         prompt = system + (f"\nThe user attached these files. Use them when they help:\n{files}" if files else "")
         if text:  # the user's reply shows how the lessons used last time did; then pick the ones that fit this message

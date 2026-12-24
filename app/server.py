@@ -446,7 +446,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def import_model(self, name, source):
         folder = FOLDERS["models"] / name
-        if not name or source not in ("FROM ./model.gguf", "FROM .") or not folder.is_dir():
+        # a second FROM adds a vision projector (mmproj): Ollama spots it and the model can see pictures
+        if not name or source not in ("FROM ./model.gguf", "FROM ./model.gguf\nFROM ./mmproj.gguf", "FROM .") \
+                or not folder.is_dir():
             return self.send(400, {"error": "bad model"})
         (folder / "Modelfile").write_text(source + "\n", encoding="utf-8")
         result = subprocess.run([ollama_command(), "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,

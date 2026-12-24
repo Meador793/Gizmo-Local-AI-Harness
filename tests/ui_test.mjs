@@ -106,6 +106,18 @@ await p.click('#histBtn'); await p.click('#sideBtn');
 // the picture list is readable
 const optColors = await p.$eval('#scene option', o => [getComputedStyle(o).color, getComputedStyle(o).backgroundColor]);
 if (optColors[0] === optColors[1]) throw Error('picture list unreadable: ' + optColors);
+// Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
+await p.evaluate(() => {
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));
+  const dt = new DataTransfer();
+  dt.items.add(new File([png], 'image.png', {type: 'image/png'}));
+  document.querySelector('#msg').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true}));
+});
+const shot = () => (fs.existsSync(A + '/knowledge') ? fs.readdirSync(A + '/knowledge') : []).find(n => /^screenshot-\d{8}-\d{6}\.png$/.test(n));
+for (let i = 0; i < 50 && !shot(); i++) await p.waitForTimeout(100);
+if (!shot()) throw Error('pasted screenshot not saved');
+for (let i = 0; i < 50 && !(JSON.parse(fs.readFileSync(A + '/settings.json', 'utf8')).attached || []).includes(shot()); i++) await p.waitForTimeout(100);
+if (!(JSON.parse(fs.readFileSync(A + '/settings.json', 'utf8')).attached || []).includes(shot())) throw Error('pasted screenshot not attached');
 // what Gizmo learned, edited in Settings, by topic
 await p.fill('#lessons', '## weather\n- Give temperatures in Fahrenheit\n\n## Permanent rules\n- Call me Ben');
 await p.click('#lsave');

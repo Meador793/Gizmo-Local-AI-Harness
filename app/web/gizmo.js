@@ -299,9 +299,13 @@ const addSkills = files => work('that skill', async () => {
   say(`Added ${roots.length} skill${roots.length > 1 ? 's' : ''}. Gizmo can use ${roots.length > 1 ? 'them' : 'it'} after it restarts.`);
 });
 const addModels = files => work('that model', async () => {
-  // shortcut: "mmproj" vision add-on files are skipped, so imported models can't see pictures
   const ggufs = files.filter(f => /\.gguf$/i.test(f.rel) && !/mmproj/i.test(f.rel));
-  const jobs = ggufs.length ? ggufs.map(g => [slug(g.rel.split('/').pop()), [[g.file, 'model.gguf']], 'FROM ./model.gguf'])
+  const eyes = files.filter(f => /mmproj.*\.gguf$/i.test(f.rel));  // the vision add-on that lets a model see
+  const dir = rel => rel.slice(0, rel.lastIndexOf('/') + 1);
+  const eyesFor = g => eyes.find(e => dir(e.rel) === dir(g.rel)) || (eyes.length === 1 && ggufs.length === 1 ? eyes[0] : null);
+  const jobs = ggufs.length ? ggufs.map(g => { const e = eyesFor(g);
+      return [slug(g.rel.split('/').pop()), e ? [[g.file, 'model.gguf'], [e.file, 'mmproj.gguf']] : [[g.file, 'model.gguf']],
+        e ? 'FROM ./model.gguf\nFROM ./mmproj.gguf' : 'FROM ./model.gguf']; })
     : files.some(f => /\.safetensors$/i.test(f.rel)) && files.every(f => f.rel.includes('/'))
       ? [[slug(files[0].rel.split('/')[0]), files.map(f => [f.file, f.rel.slice(f.rel.indexOf('/') + 1)]), 'FROM .']] : [];
   if (!jobs.length) { say('No model found. Drop a .gguf file, or a folder holding .gguf or .safetensors files.'); return; }
@@ -332,6 +336,19 @@ dropZone($('modeldrop'), 'pickfile', addModels);
 dropZone($('kdrop'), 'kfile', files => addKnowledge(files, false));
 dropZone($('skilldrop'), 'skillfile', addSkills);
 dropZone($('talk'), 'clipfile', files => addKnowledge(files, true));
+// Ctrl+V a screenshot (or a copied picture file) anywhere outside a settings box: it's attached to the conversation
+document.addEventListener('paste', e => {
+  if (e.target.closest?.('textarea, #side input')) return;
+  const pics = [...(e.clipboardData?.files || [])].filter(f => /^image\/(png|jpeg|webp)$/.test(f.type));
+  if (!pics.length) return;
+  e.preventDefault();
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+  addKnowledge(pics.map((f, i) => {
+    const ext = f.type.split('/')[1].replace('jpeg', 'jpg');
+    const name = /^image\.(png|jpe?g|webp)$/i.test(f.name) || !f.name ? `screenshot-${stamp}${i ? '-' + i : ''}.${ext}` : f.name;
+    return {file: f, rel: name};
+  }), true);
+});
 $('clip').onclick = () => $('clipfile').click();
 
 // ---------- start ----------

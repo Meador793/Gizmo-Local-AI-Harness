@@ -1,4 +1,4 @@
-# Gizmo Desktop: project notes for AI helpers
+# Gizmo Local AI Harness: project notes for AI helpers
 
 Read this first in a new chat. Update **Current status** at the end of every coding session.
 
@@ -46,8 +46,10 @@ python tests/run_tests.py
 The screen test also needs, once, in the `tests` folder: `npm install` then `npx playwright install chromium`.
 If a test fails, paste its output into the chat.
 
-## Current status (2026-12-22)
+## Current status (2026-12-23)
 **Just finished**
+- Repo renamed to Gizmo-Local-AI-Harness; all links updated.
+- Ctrl+V pastes a screenshot into the conversation; attached pictures are read right away (before the answer), by the brain or, if it can't see, any installed vision model; GGUF imports keep their mmproj vision file.
 - From Harness² (google-research/harness2): Agent mode reflects after tasks of 3+ tool steps and offers one lesson; "any task" lessons (best 5) go with every real request. Its probe-several-versions step was left out: too slow on a local model.
 - Optional Agent mode (Settings) following ampcode's "How to Build an Agent" loop, plus an `edit_file` tool (exact text, one match, asks first). Off by default; nothing else changed.
 - Windows install changed to one PowerShell line; the zip no longer holds an installer (Windows Defender had flagged it as a Trojan). Ollama installs with winget.

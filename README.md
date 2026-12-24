@@ -7,6 +7,7 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Type or talk:** text replies by default; turn on the microphone and the voice in Settings.
 - **Tools:** weather, stock market prices and news, web search, and reading web pages.
 - **Your own files:** add notes, PDFs and pictures as knowledge, attach them to a conversation, or add skills (folders with a `SKILL.md`).
+- **Screenshots:** press **Ctrl+V** in the window to attach a screenshot, then ask about it. Gizmo reads it before answering, with any model that can see pictures: Qwen 3.5, Gemma 3, Llama 3.2 Vision, LLaVA, MiniCPM-V, Muse Glimmer 1.5 and others. If the model you picked can't see, Gizmo borrows one you have installed just to read the picture. A `.gguf` model you drop in keeps its vision when you drop its `mmproj` file in with it.
 - **Skills:** drop a skill folder (one with a `SKILL.md`) into Settings → Skills; Gizmo reads its `SKILL.md` and any reference files it points to. Comes with [icm-architect](https://github.com/RinDig/icm-architect): ask Gizmo to "ICM this" or "build me a workspace for…".
 - **Conversations:** each launch starts a fresh one and saves the last. Saved conversations sit on the right, where you can pin or delete them.
 - **Tools and building:** Gizmo can read and write files and run commands in a workspace folder, and use tools from any [MCP server](https://modelcontextprotocol.io), like LM Studio and Claude Desktop. It asks before every change, right in the conversation: **Allow once**, **Always allow** or **Don't allow**.

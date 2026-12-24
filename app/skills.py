@@ -313,7 +313,7 @@ def attached_text(limit=24000):
         f = KNOWLEDGE / Path(name).name  # names come from the app: never leave the folder
         source = f if f.suffix.lower() in TEXT else READ / (f.name + ".txt")
         body = (source.read_text(encoding="utf-8", errors="replace") if source.exists()
-                else "(Not read yet. Gizmo reads it the next time it starts.)")
+                else "(Gizmo could not read this file.)")
         parts.append(f"### {f.name}\n{body}")
     # shortcut: cut at 24,000 characters so a small model's memory isn't overrun; raise with a bigger model
     return "\n\n".join(parts)[:limit]
