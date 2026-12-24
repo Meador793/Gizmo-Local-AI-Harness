@@ -234,7 +234,7 @@ def main():
                             keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
                             **(no_think if eyes == MODEL else {})).message.content
 
-    skills.prepare_knowledge(describe)
+    skills.prepare_knowledge(describe, pictures=False)  # PDFs now; pictures only when sent with a message
 
     def connect():  # MCP servers can take a while to start, so Gizmo is ready before they are
         import mcp_host
@@ -380,7 +380,7 @@ def main():
         pictures = [n for n in names if Path(n).suffix.lower() in skills.PICTURES] if "vision" in caps else []
         skills.ATTACHED[:] = [n for n in names if n not in pictures]
         if skills.ATTACHED:
-            skills.prepare_knowledge(describe)
+            skills.prepare_knowledge(describe, only=set(skills.ATTACHED))
         files = skills.attached_text(limit=context) if skills.ATTACHED else ""  # up to a quarter of the context
         skills.ATTACHED.clear()
         parts = [text] + ([f"[Files sent with this message]\n{files}\n[End of files]"] if files else []) \

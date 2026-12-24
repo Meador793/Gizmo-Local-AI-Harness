@@ -257,20 +257,22 @@ COMMON = {"the", "and", "for", "are", "was", "what", "with", "that", "this", "yo
           "how", "can", "does", "about", "tell", "my", "is", "of", "to", "in", "on", "it", "do", "me"}
 
 
-def prepare_knowledge(describe):
-    """Turn new PDFs and pictures into text. describe(path) returns a picture's text, or None to skip it."""
+def prepare_knowledge(describe, pictures=True, only=None):
+    """Turn new PDFs and pictures into text. describe(path) returns a picture's text, or None to skip it.
+    pictures=False skips pictures: reading one takes the model a while, so they're read only when sent.
+    only: just these file names (the ones sent with a message)."""
     if not KNOWLEDGE.exists():
         return
     READ.mkdir(exist_ok=True)
     for f in sorted(KNOWLEDGE.iterdir()):
         out, kind = READ / (f.name + ".txt"), f.suffix.lower()
-        if not f.is_file() or kind in TEXT or out.exists():
+        if not f.is_file() or kind in TEXT or out.exists() or (only is not None and f.name not in only):
             continue
         try:
             if kind == ".pdf":
                 from pypdf import PdfReader
                 text = "\n".join(page.extract_text() or "" for page in PdfReader(f).pages)
-            elif kind in PICTURES:
+            elif kind in PICTURES and pictures:
                 print("Reading picture:", f.name)
                 text = describe(f)
             else:

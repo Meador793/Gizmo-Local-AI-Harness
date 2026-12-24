@@ -155,6 +155,19 @@ class Tools(unittest.TestCase):
         finally:
             skills.SETTINGS.pop("agent")
 
+    def test_pictures_are_read_only_when_sent(self):
+        """Starting Gizmo doesn't read old screenshots; sending one reads just that one."""
+        skills.KNOWLEDGE.mkdir(exist_ok=True)
+        for n in ("old-shot.png", "new-shot.png"):
+            (skills.KNOWLEDGE / n).write_bytes(b"\x89PNG")
+        read = []
+        describe = lambda path: read.append(path.name) or f"text of {path.name}"
+        skills.prepare_knowledge(describe, pictures=False)  # what a start does
+        self.assertEqual(read, [])
+        skills.prepare_knowledge(describe, only={"new-shot.png"})  # what sending one does
+        self.assertEqual(read, ["new-shot.png"])
+        self.assertEqual((skills.READ / "new-shot.png.txt").read_text(), "text of new-shot.png")
+
     def test_web_results_ask_for_apa_citations(self):
         i = next(n for n, f in enumerate(skills.TOOLS) if f.__name__ == "web_search")
         real = skills.TOOLS[i]
