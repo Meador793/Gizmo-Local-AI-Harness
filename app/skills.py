@@ -134,37 +134,35 @@ def _text(html):
     return " ".join(" ".join(w.out).split())
 
 
+def search_results(query):
+    """[(title, snippet, link)] for a web search."""
+    # shortcut: DuckDuckGo's plain HTML page, no key needed; switch to a search API if it starts refusing
+    html = web("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})).decode("utf-8", "replace")
+    found = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', html, re.S)
+    return [(_text(title), _text(snippet), urllib.parse.unquote(re.search(r"uddg=([^&]+)", link)[1]) if "uddg=" in link else link)
+            for link, title, snippet in found if "duckduckgo.com/y.js" not in link][:8]  # y.js links are ads
+
+
 def web_search(query: str) -> str:
     """Search the internet. Use it for anything current or that you don't know.
 
     Args:
         query: What to search for, in a few words.
     """
-    # shortcut: DuckDuckGo's plain HTML page, no key needed; switch to a search API if it starts refusing
-    html = web("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})).decode("utf-8", "replace")
-    found = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', html, re.S)
-    results = []
-    for link, title, snippet in found[:5]:
-        link = urllib.parse.unquote(re.search(r"uddg=([^&]+)", link)[1]) if "uddg=" in link else link
-        results.append(f"{_text(title)}: {_text(snippet)} ({link})")
-    return "\n".join(results) or "No results found."
+    return "\n".join(f"{title}: {snippet} ({link})" for title, snippet, link in search_results(query)[:5]) or "No results found."
 
 
-def read_webpage(url: str) -> str:
-    """Read the words on a web page.
-
-    Args:
-        url: The page's full address, starting with http:// or https://.
-    """
+def page(url):
+    """A web page's words and what a reference needs: title, author, date, site and address."""
     import ipaddress
     import socket
     parts = urllib.parse.urlparse(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        return "That is not a web address."
+        raise ValueError("that is not a web address")
     for info in socket.getaddrinfo(parts.hostname, None):  # public sites only: never this computer or the home network
         ip = ipaddress.ip_address(info[4][0])
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-            return "Gizmo only reads public web pages."
+            raise ValueError("Gizmo only reads public web pages")
     plain = ""
     if parts.scheme == "http":  # the encrypted version of the page first
         try:
@@ -176,20 +174,46 @@ def read_webpage(url: str) -> str:
     else:
         html = web(url).decode("utf-8", "replace")
 
-    def meta(*names):  # what a reference needs, when the page says it
-        for n in names:
-            m = re.search(rf'<meta[^>]+(?:name|property)=["\']{n}["\'][^>]*content=["\']([^"\']+)', html, re.I)
-            if m:
-                return _text(m[1])
-        return ""
+    if html.startswith("%PDF"):
+        raise ValueError("that is a PDF, not a web page")
+    tags = {}  # what a reference needs, when the page says it
+    for tag in re.findall(r"<meta\b[^>]*>", html, re.I):
+        parts_of = {k.lower(): a or b for k, a, b in re.findall(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag)}
+        if key := (parts_of.get("name") or parts_of.get("property") or "").lower():
+            tags.setdefault(key, []).append(_text(parts_of.get("content", "")))
+
+    def meta(*names):
+        return next((" and ".join(tags[n]) if "author" in n else tags[n][0] for n in names if any(tags.get(n, []))), "")
+
+    def article(*patterns):  # many sites say it only in the data they give search engines
+        data = " ".join(re.findall(r"<script[^>]*ld\+json[^>]*>(.*?)</script>", html, re.I | re.S))
+        found = next((m[1] for x in patterns if (m := re.search(x, data, re.S))), "")
+        return _text(json.loads(f'"{found}"')) if found and "\n" not in found else ""
 
     title = meta("og:title", "citation_title") or _text((re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S) or [None, ""])[1])
-    about = [f"Title: {title}" if title else "", f"Author: {meta('author', 'citation_author', 'article:author')}",
-             f"Published: {meta('article:published_time', 'citation_publication_date', 'date', 'pubdate')}",
-             f"Site: {meta('og:site_name') or parts.hostname}", f"URL: {url}"]
-    about = "\n".join(a for a in about if not a.endswith(": "))
+    author = meta("citation_author", "author", "article:author") or article(
+        r'"author"\s*:\s*[\[{][^\]}]*?"name"\s*:\s*"((?:[^"\\]|\\.)+)"', r'"author"\s*:\s*"((?:[^"\\]|\\.)+)"')
+    date = (meta("article:published_time", "citation_publication_date", "citation_date", "date", "pubdate")
+            or article(r'"datePublished"\s*:\s*"([^"]+)"')).replace("/", "-")
+    if parts.hostname.endswith("wikipedia.org"):  # no one author, and the page is as new as its last change
+        author, date = "", article(r'"dateModified"\s*:\s*"([^"]+)"')
+        return {"title": title.removesuffix(" - Wikipedia"), "author": "", "url": url, "plain": plain, "text": _text(html),
+                "date": date, "site": "Wikipedia"}
+    return {"title": title, "author": author, "url": url, "plain": plain, "text": _text(html), "date": date,
+            "site": meta("og:site_name") or parts.hostname.removeprefix("www.")}
+
+
+def read_webpage(url: str) -> str:
+    """Read the words on a web page.
+
+    Args:
+        url: The page's full address, starting with http:// or https://.
+    """
+    p = page(url)
+    about = "\n".join(f"{name}: {p[key]}" for name, key in (("Title", "title"), ("Author", "author"), ("Published", "date"),
+                                                            ("Site", "site"), ("URL", "url")) if p[key])
     # shortcut: the first 6,000 characters, so a small model isn't overrun
-    return plain + about + "\n\n" + (_text(html)[:6000] or "The page had no readable text.")
+    return p["plain"] + about + "\n\n" + (p["text"][:6000] or "The page had no readable text.")
 
 
 def get_stock_news() -> str:

@@ -84,7 +84,7 @@ If replies are slow, open **Settings → Details and errors**. Each reply prints
 
 **Apify (social media, maps and stores):** get a token at [apify.com](https://apify.com) → Settings → API & Integrations and paste it into **Settings → Tools and MCP servers → Apify API token**. Gizmo connects to Apify's hosted server (`https://mcp.apify.com`) and uses it when you ask it to scrape, crawl or extract something. Apify's free plan includes monthly credits; Gizmo asks before each Apify tool runs.
 
-**Citations:** whatever Gizmo takes from the web (search, a page, Firecrawl or Apify), it cites in APA style (7th edition): (Author, Year) in the text and a References list at the end, with the date retrieved when a page has no date.
+**Fact checking:** before it answers a question about the world, Gizmo searches the web, opens up to 3 pages, looks for matching nonfiction books in [Open Library](https://openlibrary.org), and answers from what it read, citing (Author, Year) in the text. A clickable APA (7th edition) reference list goes under the answer. Gizmo's own code writes that list from each page's real author, date and title, so the AI model can't make references up. Books are listed as further reading, because Gizmo hasn't read them. Pages can be wrong and a small model can misread one, so open the links for anything important. When nothing is found, the answer says it's unchecked. Turn it off with **Settings → Check facts**. What Firecrawl or Apify bring back is cited in APA style too.
 
 **MCP servers:** paste your servers into **Settings → Tools and MCP servers** in the same `mcp.json` format as Claude Desktop and LM Studio, then click **Save and connect**. Each server's status shows underneath. For example:
 
@@ -156,7 +156,7 @@ Ollama ── runs the AI model on your computer
 ## Privacy and security
 
 - The model, speech recognition and voice all run on your computer.
-- Your city goes to Open-Meteo, stock questions go to Yahoo Finance, searches go to DuckDuckGo, and pages you ask about are fetched from their sites. When Gizmo uses Firecrawl or Apify, the pages and searches it asks for go to that service, after you allow it in the conversation.
+- Your city goes to Open-Meteo, stock questions go to Yahoo Finance, searches go to DuckDuckGo, factual questions go to DuckDuckGo and their main words to Open Library (unless **Check facts** is off), and pages you ask about are fetched from their sites. When Gizmo uses Firecrawl or Apify, the pages and searches it asks for go to that service, after you allow it in the conversation.
 - Everything Gizmo sends over the internet is encrypted with TLS: TLS 1.3 whenever a site offers it and never older than TLS 1.2, with only forward-secret AES-GCM or ChaCha20 ciphers, and every site's certificate is checked.
 - An encrypted page can't redirect Gizmo to an unencrypted one. A plain `http://` page is read through its encrypted `https://` version when the site has one, and Gizmo says so when it doesn't.
 - MCP servers on the internet must use `https://`. MCP servers you run on your own computer make their own connections.

@@ -187,6 +187,69 @@ class Tools(unittest.TestCase):
         self.assertTrue(skills.TLS.check_hostname)
 
 
+PAGES = {
+    "https://www.nasa.gov/sky": """<html><head><title>Why Is the Sky Blue? | NASA</title><meta property="og:site_name" content="NASA">
+<script type="application/ld+json">{"@type":"Article","author":[{"@type":"Person","name":"Jane Q. Smith"}],"datePublished":"2024-03-05T10:00"}</script>
+</head><body>%s</body></html>""" % ("Blue light scatters more in the sky. " * 20),
+    "https://en.wikipedia.org/wiki/Sky": """<title>Sky - Wikipedia</title><script type="application/ld+json">{"author":{"name":"Contributors"},
+"datePublished":"2002-01-01","dateModified":"2026-11-02"}</script>%s""" % ("The sky looks blue by day. " * 20),
+    "https://plain.example/sky": "<title>Sky notes</title>" + "The sky is blue. " * 30,
+}
+
+
+def fake_web(url):
+    if "duckduckgo" in url:
+        links = ["https://www.reddit.com/r/sky", *PAGES]
+        return "".join(f'<a class="result__a" href="{u}">t</a><a class="result__snippet" href="#">s</a>' for u in links).encode()
+    if "openlibrary" in url:
+        return json.dumps({"docs": [
+            {"key": "/works/OL1W", "title": "Blue Sky", "author_name": ["Nora Vell"], "first_publish_year": 1999, "subject": ["Fiction", "Sky"]},
+            {"key": "/works/OL2W", "title": "The Blue Sky", "author_name": ["Gotz Hoeppe", "John Stewart"], "first_publish_year": 2007,
+             "subject": ["Meteorological optics", "Nonfiction", "Sky"], "language": ["eng"]},
+            {"key": "/works/OL3W", "title": "Unsorted Blue Sky", "author_name": ["A B"], "first_publish_year": 2000}]}).encode()
+    return PAGES[url].encode()
+
+
+class References(unittest.TestCase):
+    def setUp(self):
+        import refs
+        import socket as net
+        self.refs, self.net, self.real = refs, net, (skills.web, net.getaddrinfo)
+        skills.web, net.getaddrinfo = fake_web, lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))]
+
+    def tearDown(self):
+        skills.web, self.net.getaddrinfo = self.real
+
+    def test_the_list_is_written_from_the_pages_themselves(self):
+        pages, books = self.refs.lookup("Why is the sky blue?")
+        self.assertEqual({s["short"] for s in pages}, {"Smith, 2024", "Wikipedia, 2026", '"Sky notes", n.d.'})
+        by = {s["short"]: self.refs.apa(s) for s in pages}
+        self.assertEqual(by["Smith, 2024"], "Smith, J. Q. (2024, March 5). *Why Is the Sky Blue?* NASA. https://www.nasa.gov/sky")
+        self.assertEqual(by["Wikipedia, 2026"], "Wikipedia. (2026, November 2). *Sky*. https://en.wikipedia.org/wiki/Sky")
+        self.assertRegex(by['"Sky notes", n.d.'], r"^\*Sky notes\*\. \(n\.d\.\)\. plain\.example\. Retrieved \w+ \d+, \d{4}, from https://plain")
+        self.assertEqual([self.refs.apa(b) for b in books],  # no novels, and nothing that can't be told apart from one
+                         ["Hoeppe, G., & Stewart, J. (2007). *The Blue Sky*. Open Library. https://openlibrary.org/works/OL2W"])
+        cited = self.refs.listing("Blue light scatters most (Smith, 2024).", pages, books)
+        self.assertTrue(cited.startswith("## References\n- Smith"))
+        self.assertNotIn("Wikipedia", cited)  # only what the answer used
+        self.assertIn("not read by Gizmo", cited)
+        self.assertIn("to check this against", self.refs.listing("It just is.", pages, []))
+        self.assertIn("unchecked", self.refs.listing("It just is.", [], []))
+
+    def test_offline_answers_still_work(self):
+        def down(url):
+            raise OSError("no internet")
+        skills.web = down
+        self.assertEqual(self.refs.lookup("Why is the sky blue?"), ([], []))
+
+    def test_only_questions_about_the_world_are_looked_up(self):
+        for yes in ("Why is the sky blue?", "explain how vaccines work", "Is it true that honey never spoils", "who invented the telephone"):
+            self.assertTrue(self.refs.is_factual(yes), yes)
+        for no in ("hello there", "thanks!", "what is your name?", "write a poem about the sky", "make a dashboard of my sales",
+                   "what's the weather today?", "how are you doing", "draw a flowchart of how tea is made", "12 * 4 + 3 ="):
+            self.assertFalse(self.refs.is_factual(no), no)
+
+
 class Giving(unittest.TestCase):
     """Answers with more than words: files, diagrams, pages, and edited copies of what the user sent."""
 
@@ -301,7 +364,9 @@ mcp_host.start = lambda: []
 skills.APP = True; skills.SETTINGS.update(listen=False, speak=False); skills.listen_to_app = lambda: None
 skills.allowed = lambda tid, name: True
 skills.KNOWLEDGE.mkdir(exist_ok=True); (skills.KNOWLEDGE / "note.txt").write_text("teh end")
-turns = [("fix the typo", ["note.txt"]), ("draw a flowchart", []), ("thanks", [])]
+import refs
+refs.lookup = lambda q: ([{**refs.finish({"title": "Tea", "author": "Ann Lee", "date": "2020-01-02", "site": "Tea Org", "url": "https://t.example"}), "text": "Tea is a leaf."}], [])
+turns = [("fix the typo", ["note.txt"]), ("draw a flowchart", []), ("thanks", []), ("What is tea made of?", [])]
 def typed(timeout=None):
     if not turns: raise KeyboardInterrupt
     return skills._take(turns.pop(0))
@@ -322,17 +387,20 @@ class Conversation(unittest.TestCase):
         (APP / "memory.json").unlink(missing_ok=True)
         lines = done.stdout.splitlines()
         shown = [json.loads(x[7:])["path"] for x in lines if x.startswith("@@file ")]
-        self.assertEqual(shown, ["attached/note.txt", "made/diagram.mmd", "made/diagram-2.mmd"], done.stdout + done.stderr)
+        self.assertEqual(shown, ["attached/note.txt", *(f"made/diagram{n}.mmd" for n in ("", "-2", "-3"))], done.stdout + done.stderr)
+        self.assertEqual(done.stdout.count("Lee, A. (2020, January 2). *Tea*. Tea Org. https://t.example"), 1)  # the factual question only
         self.assertEqual((APP / "workspace/attached/note.txt").read_text(), "the end")
         self.assertEqual((APP / "knowledge/note.txt").read_text(), "teh end")
         first = next(i for i, x in enumerate(lines) if x.startswith("@@file "))
         self.assertLess(first, lines.index("@@end"))  # under the answer it belongs to, before Gizmo is Ready again
         steps = [json.loads(x[7:]) for x in lines if x.startswith("@@step ")]
-        self.assertEqual(len(steps), 4)  # one before each time the model is asked: the edit took two
+        self.assertEqual(len(steps), 5)  # one before each time the model is asked: the edit took two
         self.assertGreater(steps[0]["load"], 0)  # not in memory yet
         self.assertLess(steps[3]["wait"], steps[0]["wait"])  # it answered fast, so the next estimate is shorter
         (APP / "pace.json").unlink()
         seen = json.loads(next(x for x in lines if x.startswith("SEEN "))[5:])
+        self.assertIn("(Lee, 2020) Tea\nTea is a leaf.", seen[4])
+        self.assertNotIn("Tea is a leaf", seen[2])
         self.assertIn("[Copies you can change: attached/note.txt]", seen[0])
         self.assertIn("[Files shown with your last answer: attached/note.txt]", seen[2])  # so "change it" works next
 

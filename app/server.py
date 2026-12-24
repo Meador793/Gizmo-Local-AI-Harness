@@ -383,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200 if tell({"typed": str(msg.get("text", ""))[:4000], "files": files}) else 409, {})
         if path == "/api/settings":
             old = load_settings().get("model")
-            save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think", "agent",
+            save_settings({k: v for k, v in msg.items() if k in ("input", "output", "model", "speech_speed", "think", "agent", "references",
                                                                    "speak", "listen", "city", "name", "workspace",
                                                                    "apify_token", "firecrawl_key")})
             def apply():

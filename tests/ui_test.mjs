@@ -196,8 +196,11 @@ await p.waitForFunction(() => document.querySelector('#status').textContent.star
 // color sorts things: each section of an answer, categories in a table, and decisions in a diagram
 const answer = p.locator('.msg.bot', {hasText: 'Here they are.'});
 const hues = await answer.locator('h3').evaluateAll(h => h.map(x => getComputedStyle(x).color));
-if (hues.length !== 2 || hues[0] === hues[1]) throw Error('sections not colored apart: ' + hues);
+if (hues.length !== 3 || hues[0] === hues[1]) throw Error('sections not colored apart: ' + hues);
 if (await answer.locator('strong').textContent() !== 'Bike' || await answer.locator('td').count() !== 2) throw Error('answer not formatted');
+// a reference: the title in italics, and a link that opens in the browser without passing on Gizmo's key
+const link = await answer.locator('a').evaluate(a => [a.href, a.target, a.rel].join(' '));
+if (link !== 'https://example.com/a_b _blank noopener noreferrer' || await answer.locator('em').textContent() !== 'Bikes') throw Error('reference: ' + link);
 if (await answer.locator('img').count()) throw Error('HTML from the model was run');
 const tag = await given('tasks.csv').locator('.tag').evaluateAll(t => t.map(x => x.textContent + ' ' + x.style.background));
 if (new Set(tag).size !== 4 || tag.length !== 6) throw Error('categories not colored: ' + tag);

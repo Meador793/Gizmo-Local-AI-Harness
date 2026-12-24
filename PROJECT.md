@@ -18,6 +18,7 @@ app/
   robot.py        the engine: conversation loop, Ollama calls, tool loop, listening and speaking
   skills.py       Gizmo's tools: weather, stocks, web search/read, files in the workspace, approvals, citations
   mcp_host.py     connects MCP servers (Firecrawl, Apify, mcp.json)
+  refs.py         sources and APA references for factual answers
   dash.py         live dashboards: reads their data (CSV, JSON, stocks)
   lessons.py      self-improvement: lessons by topic, scores, consolidation, permanent rules
   web/            the window: index.html, gizmo.js, bg/ (17 backgrounds, helicopter is the default)
@@ -50,6 +51,7 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Fact checking (refs.py): factual questions are looked up before the answer; code, never the model, writes the APA list. Setting `references`, on by default. Not yet tried against live DuckDuckGo and Open Library.
 - Live dashboards: `make_dashboard` writes a `.dash` spec; dash.py reads the data and stamps it; web/dashboard.html draws it in a sealed frame; gizmo.js polls `/api/dashboard` (5 s files, 60 s stocks).
 - Reply progress bar: `Pace` in robot.py learns timings per model (pace.json) and prints `@@step` before each model call; gizmo.js estimates from it.
 - Answers render headings, bullets, bold, code and tables (`rich()`, plain elements only, never HTML). One palette for diagrams and tags: `COLORS` in gizmo.js.

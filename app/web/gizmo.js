@@ -36,7 +36,9 @@ function bubble(who, text) {
 // Answers can have headings, bullets, bold, code and tables; each section gets its own color, so parts stay apart.
 // Built piece by piece as plain elements, never as HTML from the model.
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
-const inline = text => text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(t => /^\*\*.+\*\*$/.test(t) ? el('strong', '', t.slice(2, -2))
+const web = url => { const a = el('a', '', url); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };  // noreferrer: Gizmo's key is in this window's address
+const inline = text => text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|(?<![*\w])\*[^*\s][^*\n]*\*(?![*\w])|https?:\/\/[^\s<>"'`*|]*[^\s<>"'`*|.,;:!?)\]])/)
+  .map(t => /^\*\*.+\*\*$/.test(t) ? el('strong', '', t.slice(2, -2)) : /^https?:\/\/./.test(t) ? web(t) : /^\*[^*]+\*$/.test(t) ? el('em', '', t.slice(1, -1))
   : /^`.+`$/.test(t) ? el('code', '', t.slice(1, -1)) : t);
 const MEANS = {green: /^(done|yes|ok|good|low|paid|complete[d]?|active|pass(ed)?|easy|open|approved|on track)$/i,
   orange: /^(medium|med|pending|in progress|maybe|waiting|due soon|warning|partial|at risk)$/i,
@@ -507,6 +509,7 @@ async function refresh(again) {
   $('speed').value = s.speech_speed || 1;
   $('think').checked = !!s.think;
   $('agent').checked = !!s.agent;
+  $('references').checked = s.references !== false;
   $('speak').checked = !!s.speak;
   $('listen').checked = s.listen !== false;
   $('nollama').hidden = st.models !== null;
@@ -514,10 +517,10 @@ async function refresh(again) {
   lists(st);
   if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
 }
-const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'agent', 'speak', 'listen', 'city', 'workspace', 'apify', 'firecrawl'];
+const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'agent', 'references', 'speak', 'listen', 'city', 'workspace', 'apify', 'firecrawl'];
 async function saveSettings() {
   await api('settings', {input: $('mic').value || null, output: $('out').value || null, model: $('model').value,
-    speech_speed: +$('speed').value, think: $('think').checked, agent: $('agent').checked, speak: $('speak').checked, listen: $('listen').checked,
+    speech_speed: +$('speed').value, think: $('think').checked, agent: $('agent').checked, references: $('references').checked, speak: $('speak').checked, listen: $('listen').checked,
     city: $('city').value.trim(), workspace: $('workspace').value.trim(), apify_token: $('apify').value.trim(),
     firecrawl_key: $('firecrawl').value.trim()});
   say('Using your new settings…');

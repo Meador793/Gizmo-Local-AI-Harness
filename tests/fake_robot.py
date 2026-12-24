@@ -39,7 +39,7 @@ const f=document.createElement('form');f.method='post';f.action=BASE+'/api/quit'
 fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked');</script></body></html>""",
         }
         print("You:", msg["typed"], flush=True)
-        for t in ["Here they are.\n\n## Fast\n- **Bike** to", " work\n## Slow\n1. Walk <img src=x onerror=alert(1)>\n\n| Way | Speed |\n|---|---|\n| Bike | 15 |\n"]:
+        for t in ["Here they are.\n\n## Fast\n- **Bike** to", " work\n## Slow\n1. Walk <img src=x onerror=alert(1)>\n\n| Way | Speed |\n|---|---|\n| Bike | 15 |\n", "\n## References\n- Smith, J. (2024). *Bikes*. https://example.com/a_b.\n"]:
             print("@@tok " + json.dumps(t), flush=True)
         import random
         dice = random.Random(1)

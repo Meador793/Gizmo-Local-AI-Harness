@@ -444,9 +444,20 @@ def main():
 
     def reply(text):
         prompt, extra = request(text)
+        import refs
+        asked, sent = text, bool(skills.ATTACHED)
         text, pictures = with_files(text)
+        checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and refs.is_factual(asked)
+        sources, library = [], []
+        if checked:
+            print("Reading sources to check this against…", flush=True)
+            about = asked
+            if len(asked.split()) < 9 and re.search(r"\b(he|she|they|it|his|her|their)\b", re.sub(r"\bis it\b", "", asked, flags=re.I), re.I):  # "when was he born": look up who, too
+                before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+                about = f"{before.split(chr(10))[0][:100]} {asked}".strip()
+            sources, library = refs.lookup(about)
         messages = [{"role": "system", "content": prompt}, *earlier(prompt, text),
-                    {"role": "user", "content": text, **({"images": pictures} if pictures else {})}]
+                    {"role": "user", "content": text + (f"\n\n{refs.notes(sources)}" if sources else ""), **({"images": pictures} if pictures else {})}]
         said, worked = [], 0
         steps = 50 if agent else 25
         for _ in range(steps):  # tool calls, then the answer: building something can take many steps
@@ -511,6 +522,11 @@ def main():
         else:  # still working when the steps ran out: say so instead of stopping silently
             say(f"I stopped after {steps} steps. Say keep going to continue.")
             said.append(f"(Stopped after {steps} steps.)")
+        if checked and said:  # written by code from the pages themselves; shown, not spoken
+            answer = " ".join(said)
+            listed = refs.listing(answer, sources, library, bool(re.search(r"^\W*references\W*$", "".join(parts), re.I | re.M)))
+            print("@@tok " + json.dumps("\n\n" + listed), flush=True)
+            said.append("\n\n" + listed)
         if skills.hand_over("".join(parts)) and not said:
             say("Here you go.")
             said.append("Here you go.")

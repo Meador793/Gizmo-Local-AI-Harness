@@ -47,6 +47,7 @@ main.nohist #history{display:none}
 .item{display:flex;gap:8px}.item .mark{font-weight:700;flex:none;min-width:1em}
 .msg code,.doc code{font:.88em ui-monospace,Consolas,monospace;background:rgba(0,0,0,.35);border-radius:5px;padding:1px 5px}
 .msg pre,.doc pre{margin:6px 0;padding:10px 12px;background:rgba(0,0,0,.45);border-radius:10px;overflow:auto;white-space:pre-wrap;font:13px/1.5 ui-monospace,Consolas,monospace}
+.msg a,.doc a{color:inherit;overflow-wrap:anywhere}
 .msg details{font-size:14px}.msg summary{cursor:pointer}
 .doc{padding:12px 14px;max-height:60vh;overflow:auto;font-size:16px;line-height:1.5;white-space:pre-wrap}
 .tablebox{overflow:auto;white-space:normal;margin:6px 0}
@@ -177,6 +178,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
       <label class="tick"><input type="checkbox" id="speak"> Speak replies out loud</label>
       <label class="tick"><input type="checkbox" id="think"> Think before answering (smarter, but much slower)</label>
       <label class="tick"><input type="checkbox" id="agent"> Agent mode: work through building tasks on its own (file tools on every message; works best with a 9B or larger model)</label>
+      <label class="tick"><input type="checkbox" id="references"> Check facts: look up web pages and nonfiction books for each factual question, and list them in APA style (sends the question to a web search; adds a few seconds)</label>
       <p class="hint" id="toolhint">🔨 means the model was trained to use tools. Others can chat, but Gizmo won't give them tools.</p>
       <label for="city">Your city, for weather</label><input id="city" placeholder="For example: Chicago, Illinois">
       <div class="row"><button class="quiet" id="refresh">Find devices again</button></div>
