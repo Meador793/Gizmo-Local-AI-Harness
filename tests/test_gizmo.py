@@ -197,7 +197,25 @@ PAGES = {
 }
 
 
+PAPER = """<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>9</PMID><Article><Journal><Title>Sleep Medicine</Title><JournalIssue>
+<Volume>12</Volume><Issue>3</Issue><PubDate><Year>2021</Year></PubDate></JournalIssue></Journal><ArticleTitle>Caffeine and <i>sleep</i>.</ArticleTitle>
+<Pagination><MedlinePgn>45-50</MedlinePgn></Pagination><Abstract><AbstractText>Caffeine delays sleep.</AbstractText></Abstract><AuthorList>
+<Author><LastName>Okafor</LastName><Initials>NB</Initials></Author><Author><LastName>Ruiz</LastName><Initials>L</Initials></Author></AuthorList>
+</Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1/x</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>"""
+PREPRINT = """<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2401.00001v2</id><published>2024-01-02T00:00:00Z</published>
+<title>Quantum gravity notes</title><summary>On quantum gravity.</summary><author><name>Mei Lin Chan</name></author></entry></feed>"""
+
+
 def fake_web(url):
+    if "esearch" in url:
+        return b'{"esearchresult": {"idlist": ["9"]}}'
+    if "efetch" in url:
+        return PAPER.encode()
+    if "export.arxiv.org" in url:
+        return PREPRINT.encode()
+    if "federalregister.gov/api" in url:
+        return json.dumps({"results": [{"title": "Drone Safety Rule", "abstract": "A federal rule on drone safety.", "publication_date": "2025-06-01",
+                                        "html_url": "https://www.federalregister.gov/d/1", "agencies": [{"name": "Transportation Department"}, {"name": "Federal Aviation Administration"}]}]}).encode()
     if "duckduckgo" in url:
         links = ["https://www.reddit.com/r/sky", *PAGES]
         return "".join(f'<a class="result__a" href="{u}">t</a><a class="result__snippet" href="#">s</a>' for u in links).encode()
@@ -222,9 +240,16 @@ class References(unittest.TestCase):
 
     def test_the_list_is_written_from_the_pages_themselves(self):
         pages, books = self.refs.lookup("Why is the sky blue?")
-        self.assertEqual({s["short"] for s in pages}, {"Smith, 2024", '"Sky notes", n.d.'})  # not Wikipedia or Reddit
+        self.assertEqual({s["short"] for s in pages}, {"Smith, 2024"})  # not Wikipedia or Reddit
         self.assertNotIn("wikipedia", skills.web_search("sky").lower())
-        by = {s["short"]: self.refs.apa(s) for s in pages}
+        self.assertEqual(self.refs.topics("Why is the sky blue?"), ["science"])
+        real, self.refs.rank = self.refs.rank, lambda host, sites: None  # nothing trusted opens: the open web, and it says so
+        try:
+            open_web, _ = self.refs.lookup("Why is the sky blue?")
+        finally:
+            self.refs.rank = real
+        self.assertIn("no trusted source was found", self.refs.listing("", open_web, []))
+        by = {s["short"]: self.refs.apa(s) for s in pages + open_web}
         self.assertEqual(by["Smith, 2024"], "Smith, J. Q. (2024, March 5). *Why Is the Sky Blue?* NASA. https://www.nasa.gov/sky")
         for bad in ("en.wikipedia.org", "simple.m.wikipedia.org", "www.wikiwand.com", "dbpedia.org"):
             self.assertRegex(bad, skills.NOT_SOURCES)
@@ -238,6 +263,33 @@ class References(unittest.TestCase):
         self.assertIn("not read by Gizmo", cited)
         self.assertIn("to check this against", self.refs.listing("It just is.", pages, []))
         self.assertIn("unchecked", self.refs.listing("It just is.", [], []))
+
+    def test_papers_and_rules_come_from_the_official_services(self):
+        first = lambda q: self.refs.apa(self.refs.lookup(q)[0][0])
+        self.assertEqual(first("Does caffeine affect sleep?"),
+                         "Okafor, N. B., & Ruiz, L. (2021). Caffeine and sleep. *Sleep Medicine*, *12*(3), 45–50. https://doi.org/10.1/x")
+        self.assertEqual(first("What is quantum gravity?"),
+                         "Chan, M. L. (2024). *Quantum gravity notes* (arXiv:2401.00001). arXiv. https://arxiv.org/abs/2401.00001")
+        self.assertEqual(first("What is the federal rule on drone safety?"), "Federal Aviation Administration. (2025, June 1). "
+                         "*Drone Safety Rule*. Federal Register. https://www.federalregister.gov/d/1")
+
+    def test_trusted_sites_rank_by_topic_primary_sources_first(self):
+        sites = self.refs.TRUSTED["money"][1]
+        order = ["sec.gov", "data.sec.gov", "bls.gov", "ft.com", "harvard.edu", "apnews.com"]
+        ranks = [self.refs.rank(h, sites) for h in order]
+        self.assertEqual(ranks, sorted(ranks))
+        for no in ("example.com", "notsec.gov.evil.com", "fakeapnews.com"):
+            self.assertIsNone(self.refs.rank(no, sites), no)
+        self.assertEqual(self.refs.topics("what is the inflation rate"), ["money"])
+        self.assertIn("news", self.refs.topics("who won the 2026 election"))
+
+    def test_names(self):
+        for name, want in {"By Jane Smith": "Smith, J.", "Martin Luther King Jr.": "King, M. L., Jr", "World Health Organization": "World Health Organization",
+                           "Federal Aviation Administration": "Federal Aviation Administration", "Mayo Clinic Staff": "Mayo Clinic Staff"}.items():
+            self.assertEqual(self.refs.person(name), want)
+        self.assertEqual(self.refs.finish({"title": "T", "author": "Ann Lee and Bo Diaz", "date": "2020", "url": "u"})["who"], "Lee, A., & Diaz, B.")
+        many = self.refs.authors([f"N{i}, A." for i in range(25)])
+        self.assertTrue(many.endswith("N18, A., . . . N24, A."), many)
 
     def test_offline_answers_still_work(self):
         def down(url):

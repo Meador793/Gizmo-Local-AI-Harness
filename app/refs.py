@@ -20,7 +20,9 @@ SMALL = set("a an the of to in on at by for from with and or is are was were be 
             "please between difference differences much many long true fact facts check my i s re not no yes than then so if as "
             "book books read reading good best into over under more most".split())
 GROUP = re.compile(r"\b(inc|llc|ltd|staff|team|editors?|editorial|university|institute|association|society|foundation|center|"
-                   r"centre|department|agency|news|press|contributors|organization|council|clinic|museum|library|the|of)\b", re.I)
+                   r"centre|department|agency|news|press|contributors|organization|council|clinic|museum|library|"
+                   r"administration|bureau|commission|service|committee|board|authority|college|school|hospital|office|group|company|"
+                   r"federation|union|network|magazine|times|post|journal|government|national|international|american|world|health|the|of)\b", re.I)
 
 
 def is_factual(text):
@@ -50,7 +52,8 @@ def person(name):
 
 
 def authors(names):
-    names = [person(n) for n in names][:20]
+    if len(names) > 20:  # APA: the first 19, then the last
+        return ", ".join(names[:19]) + ", . . . " + names[-1]
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + ", & " + names[-1] if names else ""
 
 
@@ -58,8 +61,9 @@ def finish(source):
     """Add the parts a reference is made of: who, when, the title without the site's name, and the short form for the text."""
     s = dict(source)
     site = (s.get("site") or "").strip()
-    raw = [] if re.search(r"https?:|@|^\W*$", s.get("author") or "") else re.split(r"\s*(?:;|&|\band\b|,(?!\s*(?:Jr|Sr)))\s*", s["author"])
-    names = [n for n in raw if n and n.lower() != site.lower()]
+    raw = [] if s.get("names") or re.search(r"https?:|@|^\W*$", s.get("author") or "") else re.split(r"\s*(?:;|&|\band\b|,(?!\s*(?:Jr|Sr)))\s*", s["author"])
+    # names from an official service are final; names from a page still need putting in order
+    names = s.get("names") or [person(n) for n in raw if n and n.lower() != site.lower()]
     title = " ".join((s.get("title") or "").split())
     if site:
         title = re.sub(rf"\s*[-–—|·:]\s*{re.escape(site)}\s*$", "", title, flags=re.I) or title
@@ -70,7 +74,7 @@ def finish(source):
     if m and m[2] and 1 <= int(m[2]) <= 12 and s.get("kind") != "book":
         s["when"] += ", " + time.strftime("%B", (2000, int(m[2]), 1, 0, 0, 0, 0, 1, 0)) + (f" {int(m[3])}" if m[3] else "")
     s["who"] = authors(names) or (site if not re.fullmatch(r"[\w.-]+\.[a-z]{2,}", site) else "")  # the site itself, as a group author
-    surnames = [person(n).split(",")[0] for n in names]
+    surnames = [n.split(",")[0] for n in names]
     s["short"] = (surnames[0] + (" et al." if len(surnames) > 2 else f" & {surnames[1]}" if len(surnames) == 2 else "")
                   if surnames else s["who"] or '"' + " ".join(s["title"].split()[:4]) + '"') + f", {s['year']}"
     return s
@@ -82,30 +86,143 @@ def apa(s):
     site = "" if s.get("site") in ("", None, s["who"]) else f" {end(s['site'])}"
     url = s["url"] if s["year"] != "n.d." else f"Retrieved {time.strftime('%B')} {time.localtime().tm_mday}, {time.localtime().tm_year}, from {s['url']}"
     title = s["title"].replace("*", "")
+    if s.get("journal"):
+        issue = f"({s['issue']})" if s["issue"] else ""
+        volume = f", *{s['volume']}*{issue}" if s["volume"] else ""
+        return (f"{end(s['who'] or 'Anonymous')} ({s['when']}). {end(title)} *{s['journal']}*{volume}"
+                + (f", {s['pages'].replace('-', '–')}" if s["pages"] else "") + f". {url}")
+    if s.get("note"):
+        return f"{end(s['who'])} ({s['when']}). *{title}*{s['note']}.{site} {url}"
     title = f"*{title}*" + ("" if title.endswith(("?", "!", ".")) else ".")
     return (f"{end(s['who'])} ({s['when']}). {title}" if s["who"] else f"{title} ({s['when']}).") + f"{site} {url}"
 
 
+# Where to look first, by what a question is about: (words that show the topic, its sites with primary sources first)
+TRUSTED = {
+    "health": (r"health|medic\w*|disease|virus|vaccin\w*|cancer|drug|dose|symptom|treat\w*|diet|vitamin|sleep|heart|brain|blood|pain|"
+               r"pregnan\w*|infect\w*|diabet\w*|exercise|nutrition|calori\w*|therapy|depress\w*|anxiety",
+               ["pubmed.ncbi.nlm.nih.gov", "who.int", "cdc.gov", "nih.gov"]),
+    "tech": (r"software|programming|code|javascript|python|html|css|browser|api|server|linux|windows|encrypt\w*|cyber\w*|password|"
+             r"security|algorithm|machine learning|neural|llm|artificial intelligence|ai|github|open.source|standard",
+             ["developer.mozilla.org", "nist.gov", "github.com", "arxiv.org"]),
+    "science": (r"scien\w*|physics|quantum|math\w*|theorem|planet|star|galaxy|space|atom|molecul\w*|chemi\w*|biolog\w*|evolution|dna|"
+                r"gravity|energy|climate|species|experiment|sky|light|ocean|earth", ["arxiv.org", "pubmed.ncbi.nlm.nih.gov", "nist.gov", "nasa.gov"]),
+    "money": (r"econom\w*|inflation|gdp|interest rates?|fed|federal reserve|earnings|revenue|10-?k|filing|company|compan\w*|market|bank|"
+              r"mortgage|debt|trade|tariff\w*|recession", ["sec.gov", "fred.stlouisfed.org", "bls.gov", "data.worldbank.org", "ft.com"]),
+    "people": (r"population|census|household|housing|unemploy\w*|employ\w*|jobs?|wages?|salar\w*|income|poverty|statistic\w*|how many people|"
+               r"demographic\w*", ["census.gov", "bls.gov", "data.gov", "data.worldbank.org"]),
+    "law": (r"law|laws|legal|bill|congress|senat\w*|act|regulation\w*|rule|rules|executive order|federal|agency|constitution\w*|court",
+            ["congress.gov", "federalregister.gov", "data.gov"]),
+    "news": (r"news|today|yesterday|this (week|month|year)|latest|recent\w*|current|happen\w*|president|minister|war|election|20[2-9]\d",
+             ["apnews.com", "reuters.com", "bbc.com", "propublica.org"]),
+}
+
+
+def topics(question):
+    return [name for name, (pattern, _) in TRUSTED.items() if re.search(rf"\b({pattern})\b", question, re.I)]
+
+
+def rank(host, sites):
+    """0 for the best source; None for a site that is on no trusted list."""
+    everywhere = [site for _, listed in TRUSTED.values() for site in listed]
+    for order, group in ((0, sites), (100, everywhere)):
+        for i, site in enumerate(group):
+            if host == site or host.endswith("." + site):
+                return order + i
+    return 50 if re.search(r"\.(gov|edu|mil|int)$|\.(gov|ac|edu)\.[a-z]{2}$", host) else None
+
+
 def pages(question, words):
-    """Up to 3 pages about the question, really opened and read."""
+    """Up to 3 pages about the question, really opened and read: trusted ones, or the open web only when none can be."""
     import skills
+    sites = list(dict.fromkeys(site for t in topics(question) for site in TRUSTED[t][1]))
+    scope = " OR ".join(f"site:{site}" for site in sites[:6] or [".gov", ".edu"])
+    pool = ThreadPoolExecutor(10)
+    searches = [pool.submit(skills.search_results, q) for q in (f"{question} ({scope})", question)]
+    wait(searches, timeout=4)
     links, hosts = [], set()
-    for title, snippet, url in skills.search_results(question):
+    for title, snippet, url in (r for s in searches if s.done() and not s.exception() for r in s.result()):
         host = (urllib.parse.urlparse(url).hostname or "").removeprefix("www.")
         if host and host not in hosts and not FORUMS.search(host):
             hosts.add(host)
-            links.append(url)
-    pool = ThreadPoolExecutor(5)
-    jobs = [pool.submit(skills.page, url) for url in links[:5]]
-    wait(jobs, timeout=WAIT - 3)
+            links.append((rank(host, sites), url))
+    if all(s.done() and s.exception() for s in searches):
+        print("References:", searches[0].exception())
+    trusted = sorted((x for x in links if x[0] is not None), key=lambda x: x[0])[:5]
+    jobs = [(r, pool.submit(skills.page, url)) for r, url in trusted + [x for x in links if x[0] is None][:3]]
+    wait([j for _, j in jobs], timeout=WAIT - 4)
     pool.shutdown(wait=False, cancel_futures=True)
-    found = []
-    for job in jobs:
+    found = {True: [], False: []}
+    for r, job in jobs:
         if job.done() and not job.exception() and len(job.result()["text"]) > 200 and job.result()["title"]:
             p = job.result()
             if any(w in (p["title"] + p["text"]).lower() for w in words):
-                found.append({**finish(p), "text": passage(p["text"], words)})
-    return found[:3]
+                found[r is not None].append({**finish(p), "text": passage(p["text"], words), "trusted": r is not None})
+    return found[True][:3] or found[False][:3]
+
+
+def about(words, title, text):
+    """Whether a paper or document is really about the question: most of its main words are there."""
+    return sum(w.rstrip("s") in f"{title} {text}".lower() for w in set(words)) >= max(1, round(len(set(words)) * .7))
+
+
+def _words_in(node):
+    return " ".join("".join(node.itertext()).split()) if node is not None else ""
+
+
+def pubmed(words):
+    """Medical papers, from the U.S. National Library of Medicine's own service."""
+    import skills
+    from xml.etree import ElementTree
+    base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+    ids = json.loads(skills.web(base + "esearch.fcgi?" + urllib.parse.urlencode(
+        {"db": "pubmed", "term": " ".join(words[:6]), "retmode": "json", "retmax": 5, "sort": "relevance"})))["esearchresult"]["idlist"]
+    if not ids:
+        return []
+    out = []
+    for a in ElementTree.fromstring(skills.web(base + f"efetch.fcgi?db=pubmed&retmode=xml&id={','.join(ids)}")).iter("PubmedArticle"):
+        title, text = _words_in(a.find(".//ArticleTitle")).rstrip("."), " ".join(_words_in(x) for x in a.iter("AbstractText"))
+        names = [f"{x.findtext('LastName')}, {' '.join(c + '.' for c in x.findtext('Initials') or '')}" if x.findtext("LastName")
+                 else x.findtext("CollectiveName") or "" for x in a.findall(".//AuthorList/Author")]
+        year = a.findtext(".//JournalIssue/PubDate/Year") or (a.findtext(".//JournalIssue/PubDate/MedlineDate") or "")[:4]
+        doi, number = a.findtext(".//ArticleIdList/ArticleId[@IdType='doi']"), a.findtext(".//PMID")
+        if title and text and about(words, title, text) and a.find(".//RetractionNotice") is None and "Retracted" not in " ".join(
+                x.text or "" for x in a.iter("PublicationType")):
+            out.append({**finish({"title": title, "names": [n for n in names if n], "date": year, "site": "", "journal": a.findtext(".//Journal/Title") or "",
+                                  "volume": a.findtext(".//JournalIssue/Volume") or "", "issue": a.findtext(".//JournalIssue/Issue") or "",
+                                  "pages": a.findtext(".//MedlinePgn") or "",
+                                  "url": f"https://doi.org/{doi}" if doi else f"https://pubmed.ncbi.nlm.nih.gov/{number}/"}),
+                        "text": text[:1400], "trusted": True})
+    return out[:2]
+
+
+def arxiv(words):
+    """Papers in physics, math and computing, from arXiv's own service. They're preprints, and the model is told so."""
+    import skills
+    from xml.etree import ElementTree
+    at = "{http://www.w3.org/2005/Atom}"
+    feed = ElementTree.fromstring(skills.web("https://export.arxiv.org/api/query?" + urllib.parse.urlencode(
+        {"search_query": " AND ".join(f"all:{w}" for w in words[:5]), "max_results": 5, "sortBy": "relevance"})))
+    out = []
+    for e in feed.iter(at + "entry"):
+        title, text = _words_in(e.find(at + "title")), _words_in(e.find(at + "summary"))
+        number = re.sub(r"v\d+$", "", (e.findtext(at + "id") or "").split("/abs/")[-1])
+        if number and about(words, title, text):
+            out.append({**finish({"title": title, "names": [person(x.text or "") for x in e.iter(at + "name")], "date": (e.findtext(at + "published") or "")[:4],
+                                  "site": "arXiv", "note": f" (arXiv:{number})", "url": f"https://arxiv.org/abs/{number}"}),
+                        "text": "(A preprint: other scientists may not have checked it yet.) " + text[:1400], "trusted": True})
+    return out[:1]
+
+
+def federal_register(words):
+    """U.S. rules, proposed rules and executive orders, from the Federal Register's own service."""
+    import skills
+    found = json.loads(skills.web("https://www.federalregister.gov/api/v1/documents.json?" + urllib.parse.urlencode(
+        [("conditions[term]", " ".join(words[:6])), ("per_page", 5), ("order", "relevance")]
+        + [("fields[]", f) for f in ("title", "abstract", "publication_date", "html_url", "agencies")])))
+    return [{**finish({"title": d["title"], "names": [(d.get("agencies") or [{}])[-1].get("name") or ""], "date": d["publication_date"],
+                       "site": "Federal Register", "url": d["html_url"]}), "text": d["abstract"][:1400], "trusted": True}
+            for d in found.get("results") or [] if d.get("abstract") and about(words, d["title"], d["abstract"])][:1]
 
 
 def books(words):
@@ -129,22 +246,27 @@ def books(words):
 
 
 def lookup(question):
-    """(pages read, books found) for a question; empty lists when offline or nothing fits."""
-    words = keywords(question)
-    pool = ThreadPoolExecutor(2)
-    jobs = pool.submit(pages, question[:200], words), pool.submit(books, words)
+    """(pages and papers read, books found) for a question; empty lists when offline or nothing fits."""
+    words, kinds = keywords(question), topics(question)
+    pool = ThreadPoolExecutor(5)
+    services = [f for f, wanted in ((pubmed, {"health"}), (arxiv, {"science", "tech"}), (federal_register, {"law"})) if words and wanted & set(kinds)]
+    jobs = [pool.submit(books, words), pool.submit(pages, question[:200], words), *(pool.submit(f, words) for f in services)]
     wait(jobs, timeout=WAIT)
     pool.shutdown(wait=False, cancel_futures=True)
     for job in jobs:
         if job.done() and job.exception():
             print("References:", job.exception())
-    return tuple(job.result() if job.done() and not job.exception() else [] for job in jobs)
+    library, read, *papers = [job.result() if job.done() and not job.exception() else [] for job in jobs]
+    papers = [s for group in papers for s in group]
+    if papers:  # primary sources first; an ordinary web page isn't needed beside them
+        read = [s for s in read if s["trusted"]]
+    return list({s["url"]: s for s in papers + read}.values())[:4], library
 
 
 def notes(sources):
     """What the model gets to answer from."""
     return ("[Sources Gizmo just opened. Answer from them, not from memory. After each fact, cite its source exactly as shown in "
-            "the brackets. If they don't answer the question, say so. Don't write a reference list; the app adds it.\n\n"
+            "the brackets. Take numbers from the first source that has them. If they don't answer the question, say so. Don't write a reference list; the app adds it.\n\n"
             + "\n\n".join(f"({s['short']}) {s['title']}\n{s['text']}" for s in sources) + "]")
 
 
@@ -152,6 +274,8 @@ def listing(answer, sources, library, own_list=False):
     """The reference list that goes under an answer."""
     cited = [s for s in sources if s["short"].rsplit(", ", 1)[0].strip('"').lower() in answer.lower()]
     heading = "Sources Gizmo opened" if own_list else "References" if cited else "References to check this against"
+    if sources and not any(s.get("trusted", True) for s in cited or sources):
+        heading += " (ordinary websites: no trusted source was found)"
     out = []
     if cited or sources:
         out.append(f"## {heading}\n" + "\n".join("- " + apa(s) for s in sorted(cited or sources, key=lambda s: (s["who"] or s["title"]).lower())))
