@@ -45,6 +45,12 @@ def _stem(word):
     return re.sub(r"(?<=\w{3})(ing|ed|es|e|s)$", "", word)
 
 
+def shared(words, text):
+    """How many of the words a text has."""
+    text = _plain(text)
+    return sum(_stem(w) in text for w in set(words))
+
+
 def keywords(text):
     return [w for w in re.findall(r"[a-z0-9]+", _plain(text)) if w not in SMALL and len(w) > 1]
 
@@ -155,6 +161,7 @@ def pages(question, words):
     pool = ThreadPoolExecutor(10)
     timely = bool(skills.TIMELY.search(question))  # who's on when: known to the organizer's own site, seldom to a .gov one
     when = skills.dated(question)
+    place = skills.place_in(when).split()[:1] if timely else []  # a concert in another city is no answer
     searches = [pool.submit(skills.search_results, q) for q in ([when] if timely else [f"{question} ({scope})", question])]
     wait(searches, timeout=3)
     links, hosts, listed = [], set(), {}
@@ -168,11 +175,18 @@ def pages(question, words):
         print("References:", searches[0].exception())
     trusted = sorted((x for x in links if x[0] is not None), key=lambda x: x[0])[:5]
     chosen = links[:6] if timely else trusted + [x for x in links if x[0] is None][:3]
+
+    def fits(p):
+        if not about(words, p["title"], p["text"]) or shared(place, p["title"] + p["text"]) < len(place):
+            return False
+        # a shop's page has "open", "new" and "day" somewhere: for a schedule, its title and summary must be about it too
+        return not timely or 2 * shared(words, p["title"] + " " + " ".join(listed.get(p["url"], ("", ""))[:2])) > len(set(words))
+
     jobs = [(r, pool.submit(skills.page, url)) for r, url in chosen]
     good, trust = 0, {j: timely or r is not None for r, j in jobs}
     try:
         for job in as_completed(trust, timeout=WAIT - 3.5):
-            good += trust[job] and not job.exception()
+            good += trust[job] and not job.exception() and fits(job.result())
             if good == 2:  # enough to answer from: don't wait for the slowest site
                 break
     except TimeoutError:
@@ -182,7 +196,7 @@ def pages(question, words):
     for r, job in jobs:
         if job.done() and not job.exception() and len(job.result()["text"]) > 200 and job.result()["title"]:
             p = job.result()
-            if about(words, p["title"], p["text"]):  # one shared word isn't enough
+            if fits(p):  # one shared word isn't enough
                 text = passage(p["text"], keywords(when), READ * 2) if timely else passage(p["text"], words)
                 if timely and listed.get(p["url"], ("", ""))[1]:
                     text = f"{listed[p['url']][1]}\n{text}"  # the search engine's own pick from the page
@@ -193,7 +207,8 @@ def pages(question, words):
         opened = {s["url"] for s in found[True]}
         found[True] += [{**finish({"title": listed[url][0], "site": listed[url][2], "url": url}), "trusted": r is not None,
                          "text": "(Only the search result's summary; the page itself wasn't read.) " + listed[url][1]}
-                        for r, url in links[:6] if url not in opened and about(words, *listed[url][:2])]
+                        for r, url in links[:6] if url not in opened and about(words, *listed[url][:2])
+                        and shared(place, " ".join(listed[url][:2])) == len(place)]
     return found[True][:3] or found[False][:3]
 
 
@@ -205,9 +220,10 @@ def _on(line, question):
 
 
 def about(words, title, text):
-    """Whether a paper or document is really about the question: most of its main words are there."""
-    text = _plain(f"{title} {text}")
-    return sum(_stem(w) in text for w in set(words)) >= max(1, round(len(set(words)) * .7))
+    """Whether a page or paper is really about the question: most of its main words are there, or both when it has two."""
+    if len(set(words)) == 2:
+        return shared(words, f"{title} {text}") == 2
+    return shared(words, f"{title} {text}") >= max(1, round(len(set(words)) * .7))
 
 
 def _words_in(node):
@@ -301,7 +317,7 @@ def lookup(question):
                      "text": text, "trusted": True}], list
         except Exception as error:
             print("Games:", error)
-    words, kinds = keywords(question), topics(question)
+    words, kinds = keywords(skills.timeless(question)), topics(question)
     pool = ThreadPoolExecutor(5)
     services = [f for f, wanted in ((pubmed, {"health"}), (arxiv, {"science", "tech"}), (federal_register, {"law"})) if words and wanted & set(kinds)]
     shelf = pool.submit(books, words)

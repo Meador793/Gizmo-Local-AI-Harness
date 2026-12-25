@@ -84,8 +84,8 @@ def get_weather(city: str = "") -> str:
 INDEXES = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq", "^RUT": "Russell 2000"}
 
 
-def web(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})  # Yahoo refuses requests without one
+def web(url, data=None, **headers):
+    request = urllib.request.Request(url, data, {"User-Agent": "Mozilla/5.0", **headers})  # Yahoo refuses requests without one
     with OPENER.open(request, timeout=10) as r:
         return r.read()
 
@@ -210,13 +210,51 @@ def _duckduckgo(query):
             for link, title, snippet in found if "duckduckgo.com/y.js" not in link]  # y.js links are ads
 
 
+def _tavily(query):
+    """Tavily: a search service for AI assistants, free without a key up to a limit it doesn't publish (then it answers 429)."""
+    found = json.loads(web("https://api.tavily.com/search", json.dumps({"query": query, "max_results": 8}).encode(),
+                           **{"Content-Type": "application/json", "X-Tavily-Access-Mode": "keyless"}))["results"]
+    return [(r.get("title") or r["url"], " ".join((r.get("content") or "").split())[:400], r["url"]) for r in found]
+
+
+def place_in(question):
+    """The place in "concerts in chicago this weekend": "chicago"."""
+    m = re.search(r"\bin ((?!the\b|a\b|an\b|my\b|theat|store|stock|town\b|(?:19|20)\d\d|" + MONTHS + r")[a-z]{3,}(?: (?!this|next|on|tonight|tomorrow|today|for|and|or|"
+                  + MONTHS + r")[a-z]+)?)", question.lower())
+    return m[1] if m else ""
+
+
+MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
+
+
+def timeless(question):
+    """What a question is about, without the words for when: "what time does target close tonight" is about target, close."""
+    return re.sub(rf"\bwhat time\b|\b(this|next|last) (week|weekend|month)\b|\b(tonight|tomorrow|today|yesterday|({MONTHS})( \d{{1,2}})?( 20\d\d)?)\b",
+                  "", question, flags=re.I)
+
+
+def _bing(query):
+    """Bing's feed takes a question's first words literally ("whats the best way" finds WhatsApp and Best Buy). So: ask it
+    the question and its main words, and put the pages that mention most of them first."""
+    import refs
+    plain = re.sub(r"\(site:.*\)", "", query)
+    words = refs.keywords(timeless(plain))
+    place = place_in(plain).split()
+    found = {}
+    for q in dict.fromkeys((re.sub(r"^\W*what'?s\b", "what is", plain.strip(), flags=re.I),
+                            " ".join(place + [w for w in words if w not in place]))):
+        if q.strip():
+            for r in feed("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss"})):
+                found.setdefault(r["link"], (r["title"], r["text"], r["link"]))
+    return sorted(found.values(), key=lambda r: -refs.shared(words, f"{r[0]} {r[1]}"))
+
+
 def search_results(query):
     """[(title, snippet, link)] for a web search, without Wikipedia."""
-    # shortcut: free, no key needed; switch to a paid search API if both start refusing
+    # shortcut: free, no key needed; switch to a paid search API if all start refusing
     results = first_that_answers([
         ("DuckDuckGo", lambda: _duckduckgo(query)),
-        ("Bing", lambda: [(r["title"], r["text"], r["link"]) for r in feed(
-            "https://www.bing.com/search?" + urllib.parse.urlencode({"q": query, "format": "rss"}))])])
+        ("Tavily", lambda: _tavily(query)), ("Bing", lambda: _bing(query))])
     return [r for r in results if not NOT_SOURCES.search(urllib.parse.urlparse(r[2]).hostname or "")][:8]
 
 

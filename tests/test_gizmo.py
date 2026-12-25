@@ -214,7 +214,7 @@ class Tools(unittest.TestCase):
         rss = lambda *items: ('<rss xmlns:News="https://x.example"><channel>' + "".join(items) + "</channel></rss>").encode()
         asked, down = [], set()
 
-        def web(url):
+        def web(url, data=None, **headers):
             asked.append(url)
             if any(d in url for d in down):
                 raise OSError("offline")
@@ -281,7 +281,7 @@ PREPRINT = """<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.
 <title>Quantum gravity notes</title><summary>On quantum gravity.</summary><author><name>Mei Lin Chan</name></author></entry></feed>"""
 
 
-def fake_web(url):
+def fake_web(url, data=None, **headers):
     if "esearch" in url:
         return b'{"esearchresult": {"idlist": ["9"]}}'
     if "efetch" in url:
@@ -349,7 +349,7 @@ class References(unittest.TestCase):
         self.assertTrue(self.refs.about(self.refs.keywords(ask), "Pruning apple trees", "The best time"))
         self.assertTrue(self.refs.about(["years", "costco"], "Costco", "Closed on New Year’s Day"))
         asked, fake = [], skills.web
-        skills.web = lambda url: asked.append(url) or fake(url)
+        skills.web = lambda url, *a, **k: asked.append(url) or fake(url)
         self.assertEqual(self.refs.lookup(ask)[0], [])  # the pages found are about the sky
         self.assertFalse([u for u in asked if "q=hey" in u])
 
@@ -362,6 +362,7 @@ class References(unittest.TestCase):
             self.assertIn("web_search", {f.__name__ for f in skills.tools_for(yes)}, yes)
         for no in ("i have a dentist appointment tomorrow", "whats on my schedule tomorrow?", "i went to two concerts this weekend"):
             self.assertFalse(self.refs.is_factual(no), no)
+        self.assertEqual(self.refs.keywords(skills.timeless("what time does target close tonight")), ["target", "close"])  # not TIME magazine
         self.assertIsNone(skills.TIMELY.search("Why is the sky blue?"))  # still the trusted sources
         today = date.today()
         event = {"@type": "MusicEvent", "name": "Jazz Night concert", "startDate": f"{today}T19:30", "location": {"name": "Town Hall"}}
@@ -369,9 +370,9 @@ class References(unittest.TestCase):
         html = f'<title>Concerts</title><script type="application/ld+json">{json.dumps([event, shop])}</script>' + "Jazz concert tonight in town. " * 20
         asked = []
 
-        def web(url):
+        def web(url, data=None, **headers):
             asked.append(url)
-            return (b'<a class="result__a" href="https://hall.example/x">t</a><a class="result__snippet" href="#">s</a>'
+            return (b'<a class="result__a" href="https://hall.example/x">t</a><a class="result__snippet" href="#">Any jazz tonight</a>'
                     if "duckduckgo" in url else html.encode() if "hall.example" in url else fake_web(url))
 
         skills.web = web
@@ -380,10 +381,34 @@ class References(unittest.TestCase):
         search = next(u for u in asked if "duckduckgo" in u)
         self.assertIn(f"{today:%B}+{today.day}+{today.year}", search)
         self.assertNotIn("site%3A", search)
-        skills.web = lambda url: (b'<a class="result__a" href="https://shop.example/">Shop hours</a><a class="result__snippet" href="#">The shop closes at 6 PM tonight.</a>'
+        skills.web = lambda url, *a, **k: (b'<a class="result__a" href="https://shop.example/">Shop hours</a><a class="result__snippet" href="#">The shop closes at 6 PM tonight.</a>'
                                   if "duckduckgo" in url else 1 / 0)  # the page refuses to open: the search's summary, and it says so
         source = self.refs.lookup("what time does the shop close tonight?")[0][0]
         self.assertIn("wasn't read.) The shop closes at 6 PM", source["text"])
+
+    def test_the_backup_search_is_asked_in_words_it_understands(self):
+        """Seen live: Bing answered "whats the best way to prune apple trees" with WhatsApp, and Chicago concerts with Florida's."""
+        asked = []
+
+        def web(url, data=None, **headers):
+            asked.append(url)
+            if "bing" not in url:
+                raise PermissionError("no")
+            item = "<item><title>{}</title><link>https://{}</link><description>d</description></item>"
+            return ("<rss><channel>" + item.format("WhatsApp Web", "whats.example/") + item.format("How to prune apple trees", "trees.example/") + "</channel></rss>").encode()
+
+        skills.web = web
+        skills._resting.clear()
+        self.assertEqual(skills.search_results("whats the best way to prune apple trees?")[0][2], "https://trees.example/")
+        self.assertIn("tavily", " ".join(asked))
+        self.assertTrue(any("q=prune+apple+trees&" in u for u in asked), asked)
+        asked.clear()
+        skills.search_results("concerts in chicago this weekend December 26 December 27 2026")
+        self.assertTrue(any("q=chicago+concerts&" in u for u in asked), asked)
+        skills._resting.clear()
+        for ask, place in (("concerts in chicago this weekend", "chicago"), ("concerts in new york tonight", "new york"), ("movies in theaters this weekend", ""),
+                           ("what opens in december", ""), ("who won in 2020", "")):
+            self.assertEqual(skills.place_in(ask), place, ask)
 
     def test_games_come_from_a_real_schedule(self):
         from datetime import date
@@ -395,7 +420,7 @@ class References(unittest.TestCase):
                  "leagues": [{"season": {"type": {"name": "Regular Season"}}, "calendar": [{"label": "Postseason", "entries": [
                      {"label": "Wild Card", "detail": "Jan 13-19", "endDate": "2999-01-20T07:59Z"}]}]}]}
         asked = []
-        skills.web = lambda url: asked.append(url) or json.dumps(board).encode()
+        skills.web = lambda url, *a, **k: asked.append(url) or json.dumps(board).encode()
         ask = "hey, whats the schedule for the nfl playoffs this weekend?"
         (source,), library = self.refs.lookup(ask)
         self.assertEqual(asked, ["https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"])  # the whole NFL week
@@ -415,7 +440,7 @@ class References(unittest.TestCase):
         self.assertEqual([d.day for d in skills.days_meant("nba last weekend", thursday)], [19, 20])
         self.assertEqual([d.day for d in skills.days_meant("nba last night", thursday)], [23])
         self.assertEqual([d.day for d in skills.days_meant("nba this weekend", date(2026, 12, 27))], [27])
-        skills.web = lambda url: 1 / 0  # the schedule is down: the ordinary lookup, not a crash
+        skills.web = lambda url, *a, **k: 1 / 0  # the schedule is down: the ordinary lookup, not a crash
         self.assertEqual(self.refs.lookup(ask)[0], [])
 
     def test_papers_and_rules_come_from_the_official_services(self):
