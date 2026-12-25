@@ -100,8 +100,9 @@ await p.waitForSelector('#mcplist li:has-text("math")');
 await p.fill('#mcp', '{"mcpServers": [1]}'); await p.click('#mcpsave');
 await p.waitForFunction(() => document.querySelector('#status').textContent.includes("isn't valid"));
 await p.fill('#mcp', '{"mcpServers": {"math": {"command": "python", "args": ["adder.py"]}}}'); await p.click('#mcpsave');
-for (let i = 0; i < 30 && !fs.existsSync(A + '/mcp.json'); i++) await p.waitForTimeout(100);
-if (!fs.readFileSync(A + '/mcp.json', 'utf8').includes('adder.py')) throw Error('mcp.json not saved');
+const mcpSaved = () => fs.existsSync(A + '/mcp.json') && fs.readFileSync(A + '/mcp.json', 'utf8').includes('adder.py');  // it exists, empty, a moment before
+for (let i = 0; i < 30 && !mcpSaved(); i++) await p.waitForTimeout(100);
+if (!mcpSaved()) throw Error('mcp.json not saved');
 await p.waitForSelector('#forget:not([hidden])');
 // the conversations panel folds away
 await p.click('#histBtn');
