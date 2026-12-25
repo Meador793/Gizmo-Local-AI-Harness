@@ -1,16 +1,8 @@
-name: wiki matching check
+name: installer line check
 on: [push]
 jobs:
   t:
-    strategy: { fail-fast: false, matrix: { kind: [simple, popular] } }
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
-    env: { KEEP: "1", WZ: "/home/runner/gw" }
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.13" }
-      - uses: actions/cache@v4
-        with: { path: /home/runner/gw, key: "zim-${{ matrix.kind }}" }
-      - run: pip install -q libzim==4.1.0 ollama==0.6.5 pypdf==7.4.0 pillow==13.0.0 send2trash==1.8.3 mcp==2.4.0
-      - run: python -u real.py ${{ matrix.kind }}
+      - run: powershell -ExecutionPolicy Bypass -File chk.ps1
