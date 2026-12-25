@@ -476,12 +476,12 @@ def main():
     def reply(text):
         import refs
         asked, sent = text, bool(skills.ATTACHED)
-        checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked)))
+        checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked))) and not skills.skills_for(asked)
         sources, library = [], list
         if checked:
             print("Reading sources to check this against…", flush=True)
             about = asked
-            if len(asked.split()) < 9 and re.search(r"\b(he|she|they|it|his|her|their)\b", re.sub(r"\bis it\b", "", asked, flags=re.I), re.I):  # "when was he born": look up who, too
+            if len(asked.split()) < 9 and re.search(r"\b(he|she|they|it|his|her|their)\b|^\W*(and|but|what about|how about)\b", re.sub(r"\bis it\b", "", asked, flags=re.I), re.I):  # "when was he born": look up who, too
                 before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
                 about = f"{before.split(chr(10))[0][:100]} {refs.ASIDE.sub('', asked)}".strip()
             sources, library = refs.lookup(about)
@@ -499,7 +499,7 @@ def main():
             hint = f"[{learned}]\n{hint}".strip()
         if skills.use_skill in extra.get("tools", ()):
             hint += ("\n[Before a task one of these skills covers, read it with use_skill, then follow it:\n"
-                     + "\n".join(f"- {name}: {desc}" for name, desc in skills.skills_for(asked)) + "]")
+                     + "\n".join(f"- {name}: {desc[:300]}" for name, desc in skills.skills_for(asked)) + "]")
         messages = [{"role": "system", "content": prompt}, *before,
                     {"role": "user", "content": text + (f"\n\n{hint}" if hint else ""), **({"images": pictures} if pictures else {})}]
         said, worked, done = [], 0, None

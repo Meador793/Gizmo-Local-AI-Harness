@@ -104,6 +104,7 @@ a{color:inherit;font-weight:600}
 #bglist button{font-size:12px;padding:4px 8px;min-height:0}#bglist button.sure{background:#b3261e;color:#fff;border-color:#b3261e}
 .prog{margin-top:10px}.prog progress{width:100%;height:12px;accent-color:var(--accent)}.prog span{display:block;margin-top:4px;font-size:13px;color:var(--ink)}
 .list{list-style:none;padding:0;margin:8px 0 0}
+#skilllist{max-height:300px;overflow-y:auto}  /* some people add hundreds */
 .list li{display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--line)}
 .list li span{flex:1;overflow-wrap:anywhere;font-size:15px}
 .list li.none{color:var(--soft);border:0;font-size:14px}
@@ -176,7 +177,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
       <label class="tick"><input type="checkbox" id="speak"> Speak replies out loud</label>
       <label class="tick"><input type="checkbox" id="think"> Think before answering (smarter, but much slower)</label>
       <label class="tick"><input type="checkbox" id="agent"> Agent mode: work through building tasks on its own (file tools on every message; works best with a 9B or larger model)</label>
-      <label class="tick"><input type="checkbox" id="references"> Check facts: look up web pages and nonfiction books for each factual question, and list them in APA style (sends the question to a web search; adds a few seconds)</label>
+      <label class="tick"><input type="checkbox" id="references"> Check facts: look up web pages and nonfiction books for most questions, and list them in APA style (sends the question to a web search; adds a few seconds)</label>
       <p class="hint" id="toolhint">🔨 means the model was trained to use tools. Others can chat, but Gizmo won't give them tools.</p>
       <label for="city">Your city, for weather</label><input id="city" placeholder="For example: Chicago, Illinois">
       <div class="row"><button class="quiet" id="refresh">Find devices again</button></div>

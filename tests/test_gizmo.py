@@ -249,6 +249,12 @@ class Tools(unittest.TestCase):
             skills.tools_for("who won the 1998 world cup")
             self.assertEqual(skills.current("world cup 2010 winner"), "world cup 2010 winner")
             self.assertIn("Top story. (2026", skills.get_news())
+            skills._resting.clear()
+            down.add("duckduckgo")  # silent, not refusing: skipped once another service answers
+            skills.search_results("ai")
+            asked.clear()
+            skills.search_results("ai")
+            self.assertFalse([u for u in asked if "duckduckgo" in u])
             down |= {"bing", "duckduckgo", "google"}
             self.assertIn("another tool now", skills.run("web_search", {"query": "ai"}))  # said plainly, never "No results"
             down.clear()
@@ -661,6 +667,130 @@ class Conversation(unittest.TestCase):
         for q in ("make this an ICM", "use the icm architect skill", "restructure my existing folder into a workspace", "Map this repo please"):
             self.assertEqual([n for n, _ in skills.skills_for(q)], ["icm-architect"], q)
             self.assertIn("use_skill", {f.__name__ for f in skills.tools_for(q)}, q)
+
+    def test_the_way_of_asking_is_not_searched(self):
+        import refs
+        for ask, core in (("i want to know about black holes", "black holes"), ("tell me about golden retrievers", "golden retrievers"),
+                          ("can you help me find a plumber in chicago", "plumber in chicago"), ("why is the sky blue", "why is the sky blue"),
+                          ("recipe for chili", "recipe for chili")):
+            self.assertEqual(refs.core(ask), core)
+
+    def test_hundreds_of_skills_stay_out_of_the_way(self):
+        """With a big library, a skill shows up only for the task it is for."""
+        import tempfile
+        real = skills.SKILLS
+        with tempfile.TemporaryDirectory() as d:
+            made = {"review-contract": 'Review a contract for risky terms. Trigger with "check this contract"', "start": "Set up tasks, files and memory",
+                    "campaign-plan": "Plan a marketing campaign with audience and channels", "sql-queries": "Write correct SQL queries for any database",
+                    **{f"filler-{n}": f"Handles thing{n} with audience, tables, website and email" for n in range(300)}}
+            for name, desc in made.items():
+                Path(d, name).mkdir()
+                Path(d, name, "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n" + "x" * 50000)
+            skills.SKILLS = Path(d)
+            try:
+                for ask, want in (("review this contract for me", "review-contract"), ("draft a campaign plan for my launch", "campaign-plan"),
+                                  ("write sql queries for my orders", "sql-queries"), ("use the start skill", "start")):
+                    self.assertEqual([n for n, _ in skills.skills_for(ask)], [want], ask)
+                for ask in ("start a timer", "build me a website about my dog", "write me an email to my boss", "what is a contract", "recipe for chili"):
+                    self.assertEqual(skills.skills_for(ask), [], ask)
+                self.assertLess(len(skills.use_skill("start")), 17000)  # never fills the conversation
+            finally:
+                skills.SKILLS = real
+
+    def test_most_questions_are_looked_up(self):
+        """The owner's rule: search unless there's a reason not to."""
+        import refs
+        for q in """cotton eyed joe
+best laptops under 500
+tell me about golden retrievers
+recipe for chili
+can you recommend a good laptop
+can you give me a recipe for banana bread
+can you help me find a plumber
+give me some facts about sharks
+show me the best hiking trails in indiana
+i want to know about black holes
+i need a good chili recipe
+should i buy a used car or a new one
+is it safe to eat raw eggs
+do you know who won the masters
+what does 401k mean
+why is my cat throwing up
+how do i fix a leaky faucet
+how do i get rid of ants
+list the planets in order
+who is taylor swift dating
+what's a good movie to watch
+what should i do if my car won't start
+things to do in nashville
+tell me the history of the telephone
+ideas for a birthday party
+and what about canada
+do cats like milk
+help me understand inflation
+i heard that honey never spoils
+what are symptoms of the flu
+compare iphone and android
+what's the difference between a crocodile and an alligator
+where can i buy a raspberry pi
+good restaurants in chicago
+no idea who won the game last night
+what are my rights as a renter
+my knee hurts when i run what should i do
+let me know who won the oscars
+use the search tool to find cheap flights
+search for titanic facts
+population of indiana""".split("\n"):
+            self.assertTrue(refs.is_factual(q), q)
+        for q in """hi
+hey how are you
+thanks that was great
+good morning gizmo
+lol nice one
+what can you do
+who are you
+where do you come from
+what do you think about cats
+tell me a joke
+write a poem about trees
+write me an email to my boss about being late
+what is 15% of 80
+what's 12 times 9
+what time is it
+what day is it today
+what's the date
+fix the typo in my file
+build me a website about my dog
+make a chart of my sales
+what's on my schedule tomorrow
+what did i just say
+i'm feeling sad today
+i had a great day at work
+no that's wrong
+yes do it
+stop
+remember that my dog is named max
+what is my dog's name
+summarize this
+translate hello to spanish
+what's the weather tomorrow
+how are my stocks doing
+open the file notes.txt
+what does this say
+can you make it shorter
+say that again
+are you there
+you're funny
+i love you
+add milk to my list
+can you help me with my math homework
+how old is my house
+is it going to rain
+good job on that
+play some music
+ok sounds good to me
+never mind forget it""".split("\n"):
+            self.assertFalse(refs.is_factual(q), q)
 
     def test_lessons_save_themselves_only_when_there_is_one(self):
         """Asked for: no permission box. So nothing pointless is saved, and no web page can plant a rule."""

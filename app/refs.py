@@ -10,15 +10,25 @@ from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 WAIT = 7  # the most seconds to spend looking things up before answering without
 READ = 700  # letters of each source the model reads: every extra page of text makes it slower to start
 # said to Gizmo, not part of the question: "hey, whats the schedule" once found an email service called HEY
-HELLO = re.compile(r"^\W*((hey|hi|hello|yo|ok|okay|so|um|well|please|thanks|gizmo|good (morning|afternoon|evening))\b\W*)+", re.I)
+HELLO = re.compile(r"^\W*((hey|hi|hello|yo|ok|okay|so|and|but|um|well|please|thanks|gizmo|good (morning|afternoon|evening))\b\W*)+", re.I)
 FACT = re.compile(r"^\W*(who|whom|whose|what|when|where|why|how|which|is|are|was|were|does|do|did|can|could|has|have|will|"
                   r"should)('?s|'?re)?\b|\?\s*$|\b(explain|tell me (about|why|how)|facts?|history|define|meaning of|"
                   r"differences? between|compare|is it true|true that|fact.?check|how to|causes? of|evidence|research|studies)\b", re.I)
 NOT_FACT = re.compile(r"\b(gizmo|remember|weather|forecast|stocks?|dash ?board|my (schedule|calendar|appointments?|day))\b|"
-                      r"^\W*(please )?(write|draw|make|create|build|edit|fix|change|translate|rewrite|show me|give me a|save|run|"
+                      r"^\W*(please )?(write|draw|make|create|build|edit|fix|change|translate|rewrite|save|run|add|put|set|remind|call|send|email|read|"
+                      r"rename|move|copy|paste|convert|summari[sz]e|shorten|proofread|use|keep|say|repeat|continue|stop|start|let|go|help me (with|write|fix|make)|"
                       r"open|delete|turn|play)\b|\bjokes?\b|^(?!\W*(who|what|which|when|where|why|how)).*\b(poem|story|song)\b", re.I)
-ASIDE = re.compile(r"^\W*(do you know|(can|could|would|will) you (please )?(tell me|find out|look up|explain))\b\W*(me )?", re.I)
-# what's left of a question to Gizmo about itself: "what do you like", "why did you say that"
+ASIDE = re.compile(r"^\W*(do you know|(can|could|would|will) you (please )?(tell me|find out|look up|explain))\b\W*(me )?|"
+                   r"^\W*(can|could|would|will) you (please )?(?=(recommend|suggest|give|show|list|name|describe|help me (find|choose|pick|plan|learn|understand))\b)|"
+                   r"^\W*(let me know|help me (find|choose|pick|learn|understand)|google|look up|find out|((use|do|run) (the |a )?)?(web |online )?search( tool| online| the web)?( for| to find)?)\b", re.I)
+# answered without the web: the clock, what was said, the user's own things, and things to make
+OWN = re.compile(r"\bwhat('?s| is| are) (my (?!rights|options|chances)|the date|today'?s date)\b|\bwhat (time|day|date|year) is (it|today)\b|\b(did|do|have|am) i (just )?(say|said|tell|ask|mention)|\b(when|where|who|how old) (is|are|was) my\b|\b(is it|will it|it'?s) (going to |gonna )?(rain|snow)|"
+                 r"\bwhat (does|do|is|are) (this|that|it|these|those)( \w+)?\W*$|\bmy (files?|notes?|documents?|pdfs?|pictures?|photos?|folders?|workspace|sales|data)\b|"
+                 r"^\W*(show|give|draw) me .*\b(charts?|graphs?|diagrams?|tables?|pictures?|images?|drawings?|files?|poem|story)\b", re.I)
+SUMS = re.compile(r"\b(what|whats|is|are|of|times|plus|minus|divided|multiplied|by|percent|squared|cubed|the|square|root|calculate|equals?|x|s)\b", re.I)
+# a statement, not something to look up; "I want to know about black holes" and "I need a chili recipe" are requests
+REMARK = re.compile(r"^\W*(?!i (want|need|'?d like|would like|wonder|heard|read)\b)(i|i'?m|i'?ve|i'?ll|my|we|you|you'?re|it|it'?s|that|that'?s|this|yes|yeah|yep|no(?! idea)|nope|never ?mind|"
+                    r"sounds|lol|haha|wow|(good|nice|great|cool|awesome|perfect)( (job|one|work|idea|question|answer|day|to|thanks|now|that|it|i|you)\b|\W*$)|sorry|thank\w*|just|actually|not)\b", re.I)# what's left of a question to Gizmo about itself: "what do you like", "why did you say that"
 CHAT = set("you your yourself yours we our us like think feel want need help work made make name old come go say said tell told mean "
            "talk answer search use favorite favourite wrong right doing today yesterday earlier just file files".split())
 FORUMS = re.compile(r"(^|\.)(reddit|quora|pinterest|facebook|instagram|tiktok|x|twitter|youtube|linkedin|amazon|ebay)\.com$")
@@ -30,6 +40,17 @@ GROUP = re.compile(r"\b(inc|llc|ltd|staff|team|editors?|editorial|university|ins
                    r"centre|department|agency|news|press|contributors|organization|council|clinic|museum|library|"
                    r"administration|bureau|commission|service|committee|board|authority|college|school|hospital|office|group|company|"
                    r"federation|union|network|magazine|times|post|journal|government|national|international|american|world|health|the|of)\b", re.I)
+
+
+LEAD = re.compile(r"^\W*(i (want|need|'?d like|would like|wonder|heard|read)( to)?( (know|learn|find|see|hear|read|get))?( more)?( about| out| that)?|"
+                  r"(tell|show|give) me( more)?( about)?|(help me )?(find|choose|pick|understand|learn)( me)?( about)?|should i|list)\b( (a|an|the|some)\b)?", re.I)
+
+
+def core(question):
+    """A question without its way of asking: "i want to know about black holes" is about black holes. A search engine that
+    takes words literally found the dictionary entry for "want"."""
+    short = LEAD.sub("", ASIDE.sub("", ASIDE.sub("", HELLO.sub("", question)))).strip()
+    return re.sub(r"^(a|an|the|some) ", "", short, flags=re.I) or question
 
 
 def about_gizmo(text):
@@ -44,13 +65,15 @@ def about_gizmo(text):
 
 
 def is_factual(text):
-    """A question about the world, so worth checking; not small talk, a task, or something about Gizmo or the user's files."""
-    import skills
-    text = ASIDE.sub("", HELLO.sub("", text))
-    if about_gizmo(text):
+    """Whether to look a message up. Most are, however they're worded ("recipe for chili"); not small talk, sums, a task,
+    or something about Gizmo or the user's own things."""
+    said = HELLO.sub("", text)
+    text = ASIDE.sub("", ASIDE.sub("", said))  # "can you", then "help me find"
+    if len(said.split()) < 3 or about_gizmo(text) or NOT_FACT.search(text) or OWN.search(text) or not re.search("[a-z]", SUMS.sub("", text), re.I):
         return False
-    listing = re.search(rf"\b({skills.TIMETABLE})\b", text, re.I) and not re.search(r"\b(i|i'?m|my|our)\b", text, re.I)
-    return len(text.split()) >= 3 and bool(FACT.search(text) or listing) and not NOT_FACT.search(text) and not re.fullmatch(r"[^a-z]*", text, re.I)
+    return bool(FACT.search(text)) or (
+        (not REMARK.match(text) or bool(re.search(r"\b(what should i|how (do|can|should) i)\b", text, re.I)))
+        and len(set(keywords(text)) - CHAT) > (text == said))  # one word is enough when asked to find it
 
 
 def _plain(text):
@@ -226,7 +249,7 @@ def pages(question, words):
                 if timely and p.get("times"):  # the dates that match the question first
                     text = "\n".join(sorted(p["times"], key=lambda x: not _on(x, question))[:12]) + "\n" + text
                 found[first(r, p)].append({**finish(p), "text": text, "trusted": r is not None})
-    if timely and len(found[True]) < 2:  # box offices and big shops often refuse programs: what the search says about them
+    if len(found[True]) < 2 and (timely or not (found[True] or found[False])):  # many sites refuse programs: what the search says about them
         opened = {s["url"] for s in found[True]}
         found[True] += [{**finish({"title": listed[url][0], "site": listed[url][2], "url": url}), "trusted": r is not None,
                          "text": "(Only the search result's summary; the page itself wasn't read.) " + listed[url][1]}
@@ -333,7 +356,7 @@ def lookup(question):
     """(pages and papers read, a function giving the books found) for a question; both empty when offline or nothing fits.
     Books are only listed under the answer, so the answer doesn't wait for that search."""
     import skills
-    question = ASIDE.sub("", HELLO.sub("", question))
+    question = core(question)
     if name := skills.league(question):  # who plays when: a real schedule, not whatever page a search turns up
         try:
             text = skills.get_games(question)

@@ -1,4 +1,5 @@
 """Things Gizmo can do: weather (Open-Meteo), stocks, web search and pages, your files and skills."""
+import functools
 import json
 import os
 import queue
@@ -85,9 +86,9 @@ def get_weather(city: str = "") -> str:
 INDEXES = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq", "^RUT": "Russell 2000"}
 
 
-def web(url, data=None, **headers):
+def web(url, data=None, timeout=10, **headers):
     request = urllib.request.Request(url, data, {"User-Agent": "Mozilla/5.0", **headers})  # Yahoo refuses requests without one
-    with OPENER.open(request, timeout=10) as r:
+    with OPENER.open(request, timeout=timeout) as r:
         return r.read()
 
 
@@ -182,17 +183,20 @@ _resting = {}  # {engine: when to try it again}: one that asks "are you a robot?
 
 def first_that_answers(engines):
     """The results of the first (name, search) that has any. An error only when none could be reached."""
-    problems = []
+    problems, failed = [], []
     for name, search in engines:
         if _resting.get(name, 0) > time.time():
             problems.append(f"{name} is not answering")
             continue
         try:
             if found := search():
+                for silent in failed:  # others didn't answer while this one did: not our connection, so skip them for a while
+                    _resting[silent] = time.time() + 600
                 return found
         except Exception as error:
             print(f"Search: {name}: {error}")
             problems.append(f"{name}: {error}")
+            failed.append(name)
             if isinstance(error, (PermissionError, urllib.error.HTTPError)):  # it refused, unlike being offline
                 _resting[name] = time.time() + 600
     if len(problems) == len(engines):
@@ -203,7 +207,7 @@ def first_that_answers(engines):
 
 def _duckduckgo(query):
     html = web("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode(
-        {"q": query, **({"df": "m"} if NEWS.search(query) else {})})).decode("utf-8", "replace")  # df=m: the past month
+        {"q": query, **({"df": "m"} if NEWS.search(query) else {})}), timeout=2).decode("utf-8", "replace")  # df=m: the past month
     if "anomaly" in html and "result__a" not in html:
         raise PermissionError("it asked whether Gizmo is a robot")
     found = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', html, re.S)
@@ -213,7 +217,7 @@ def _duckduckgo(query):
 
 def _tavily(query):
     """Tavily: a search service for AI assistants, free without a key up to a limit it doesn't publish (then it answers 429)."""
-    found = json.loads(web("https://api.tavily.com/search", json.dumps({"query": query, "max_results": 8}).encode(),
+    found = json.loads(web("https://api.tavily.com/search", json.dumps({"query": query, "max_results": 8}).encode(), timeout=3,
                            **{"Content-Type": "application/json", "X-Tavily-Access-Mode": "keyless"}))["results"]
     return [(r.get("title") or r["url"], " ".join((r.get("content") or "").split())[:400], r["url"]) for r in found]
 
@@ -234,14 +238,14 @@ def timeless(question):
                   "", question, flags=re.I)
 
 
-COMMON = set("sing sings sang sung song songs first last next best new old good invented wrote written made play plays played actor band".split())
+COMMON = set("buy get find recipe recipes sing sings sang sung song songs first last next best new old good invented wrote written made play plays played actor band".split())
 
 
 def _bing(query):
     """Bing's feed takes a question's first words literally ("whats the best way" finds WhatsApp and Best Buy). So: ask it
     the question and its main words, and put the pages that mention most of them first."""
     import refs
-    plain = re.sub(r"\(site:.*\)", "", query)
+    plain = refs.core(re.sub(r"\(site:.*\)", "", query))
     words = refs.keywords(timeless(plain))
     place = place_in(plain).split()
     found = {}
@@ -661,27 +665,76 @@ def smaller(path, most=1536):
         return path
 
 
+_skill_list = (None, [])
+
+
 def skill_list():
-    """(name, description) of each skill folder that has a SKILL.md."""
-    found = []
-    for md in sorted(SKILLS.glob("*/SKILL.md")):
-        desc = re.search(r"^description:\s*(.+)$", md.read_text(encoding="utf-8", errors="replace")[:3000], re.M)
-        found.append((md.parent.name, desc[1].strip().strip("\"'") if desc else ""))
-    return found
+    """(name, description) of each skill folder that has a SKILL.md. Read again only when a skill is added or removed."""
+    global _skill_list
+    stamp = SKILLS.stat().st_mtime_ns if SKILLS.exists() else 0
+    if _skill_list[0] != stamp:
+        found = []
+        for md in sorted(SKILLS.glob("*/SKILL.md")):
+            with md.open(encoding="utf-8", errors="replace") as f:
+                desc = re.search(r"^description:\s*(.+)$", f.read(3000), re.M)
+            found.append((md.parent.name, desc[1].strip().strip("\"'") if desc else ""))
+        _skill_list = (stamp, found)
+        _skill_words.cache_clear()
+    return _skill_list[1]
+
+
+@functools.lru_cache(maxsize=1)
+def _skill_words():
+    """What tells each skill apart: ({name: (words of its name, words of its description, its quoted requests)}, {word: rarity})."""
+    import math
+    import refs
+    stems = lambda text: {refs._stem(w) for w in refs.keywords(text)} - GENERIC
+    about = {n: (stems(n.replace("-", " ")), stems(d), [(" ".join(re.findall(r"[a-z0-9]+", p.lower())), stems(p)) for p in re.findall(r'"([^"]+)"', d)])
+             for n, d in skill_list()}
+    count = {}
+    for name, desc, _ in about.values():
+        for w in name | desc:
+            count[w] = count.get(w, 0) + 1
+    return about, {w: math.log(1 + 40 * (len(about) + 9) / (n * (len(about) + 40))) for w, n in count.items()}
+
+
+# words that many requests and many skills share, so they never point to one
+GENERIC = set("us user skill work task job new set create creat build mak writ run giv get help start updat chang add show project fil page "
+              "app thing want need best good today week day tim nam plan review check list short simpl about me sam full step tool data".split())
 
 
 def skills_for(text):
-    """[(name, description)] of the skills a message is really about: named, asked for in the description's own quoted
-    words, or a task sharing at least two of its telling words. One word like "where" once brought one into a song question."""
+    """[(name, description)] of the skills a message really asks for, best first, at most 2: named with the word "skill",
+    asked for in the description's own quoted words, or a task that shares telling words with the skill and its name.
+    Questions about the world never bring one. A song question once got a skill for sharing the word "where"."""
     import refs
-    said, fits = f" {' '.join(re.findall(r'[a-z0-9]+', text.lower()))} ", []
-    question = refs.is_factual(text)
-    for name, desc in skill_list():
-        phrases = [name.replace("-", " ").replace("_", " "), *re.findall(r'"([^"]+)"', desc)]
-        shared = set(refs.keywords(text)) & set(refs.keywords(f"{name} {desc}"))
-        if any(f" {' '.join(re.findall(r'[a-z0-9]+', p.lower()))} " in said for p in phrases) or (not question and len(shared) > 1):
-            fits.append((name, desc))
-    return fits or (skill_list() if re.search(r"\b(use|which|what|your|my) skills?\b", text, re.I) else [])
+    listed = dict(skill_list())
+    if not listed:
+        return []
+    said = f" {' '.join(re.findall(r'[a-z0-9]+', text.lower()))} "
+    named = [n for n in listed if re.search(rf" (skill {re.escape(n.replace('-', ' '))}|{re.escape(n.replace('-', ' '))} skill) ", said)]
+    if named:
+        return [(n, listed[n]) for n in sorted(named, key=len, reverse=True)[:1]]
+    about, rarity = _skill_words()
+    words, scores = {refs._stem(w) for w in refs.keywords(text)}, {}
+    every = {refs._stem(w) for w in said.split()}
+    question = bool(refs.FACT.search(refs.HELLO.sub("", text))) and not re.match(r"\W*do (a|an|the|my|some)\b", text, re.I)
+    for name, (title, desc, phrases) in about.items():
+        asked = max((sum(rarity.get(w, 3) for w in told) for p, told in phrases if len(p.split()) > 1 and told and f" {p} " in said), default=0)
+        both, task = words & (title | desc), words & title
+        score = 5 + asked if asked > 2 else 0
+        if not question and task and len(both) > 1:
+            score = max(score, sum(rarity[w] for w in both) + (3 if task == title and len(title) > 1 else 0))
+        if not question and task:  # its whole name is in the request: "review this contract" and review-contract
+            whole = {refs._stem(w) for w in name.split("-")}
+            if len(whole) > 1 and len(whole - every) <= len(whole) // 3:
+                score = max(score, 5 + sum(rarity[w] for w in both))
+        if not question and len(both) > 3:  # or it shares so much that the name doesn't matter
+            score = max(score, sum(rarity[w] for w in both) - 3)
+        if score > 4.5:
+            scores[name] = score
+    best = sorted(scores, key=lambda n: -scores[n])[:2]
+    return [(n, listed[n]) for n in best if scores[n] > 0.7 * scores[best[0]]]
 
 
 def use_skill(name: str, file: str = "") -> str:
@@ -695,13 +748,15 @@ def use_skill(name: str, file: str = "") -> str:
     target = (folder / (file or "SKILL.md")).resolve()
     if folder.parent != SKILLS.resolve() or folder not in target.parents or not target.is_file():
         return f"There is no skill file {name}/{file or 'SKILL.md'}."
-    text = target.read_text(encoding="utf-8", errors="replace")[:60000]
+    text = target.read_text(encoding="utf-8", errors="replace")
+    if len(text) > 16000:  # more than a small model can follow, and slow to read
+        text = text[:16000] + "\n\n(Cut here: the rest is too long to read at once. Do the task with this, or read one of its files.)"
     if not file:  # name the skill's other files, so the links in SKILL.md can be followed
         others = sorted(f.relative_to(folder).as_posix() for f in folder.rglob("*") if f.is_file()
                         and f.name != "SKILL.md" and not any(x.startswith(".") for x in f.relative_to(folder).parts))
         if others:
             text += ("\n\nOther files in this skill. Read one with use_skill, giving its path as file:\n"
-                     + "\n".join(others[:200]))
+                     + "\n".join(others[:60]))
     return text
 
 
