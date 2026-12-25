@@ -346,6 +346,8 @@ class References(unittest.TestCase):
         self.assertTrue(self.refs.is_factual(ask))
         self.assertFalse(self.refs.is_factual("hey, write a poem about trees"))
         self.assertNotIn("hey", self.refs.keywords(ask))
+        self.assertTrue(self.refs.about(self.refs.keywords(ask), "Pruning apple trees", "The best time"))
+        self.assertTrue(self.refs.about(["years", "costco"], "Costco", "Closed on New Year’s Day"))
         asked, fake = [], skills.web
         skills.web = lambda url: asked.append(url) or fake(url)
         self.assertEqual(self.refs.lookup(ask)[0], [])  # the pages found are about the sky
@@ -378,6 +380,10 @@ class References(unittest.TestCase):
         search = next(u for u in asked if "duckduckgo" in u)
         self.assertIn(f"{today:%B}+{today.day}+{today.year}", search)
         self.assertNotIn("site%3A", search)
+        skills.web = lambda url: (b'<a class="result__a" href="https://shop.example/">Shop hours</a><a class="result__snippet" href="#">The shop closes at 6 PM tonight.</a>'
+                                  if "duckduckgo" in url else 1 / 0)  # the page refuses to open: the search's summary, and it says so
+        source = self.refs.lookup("what time does the shop close tonight?")[0][0]
+        self.assertIn("wasn't read.) The shop closes at 6 PM", source["text"])
 
     def test_games_come_from_a_real_schedule(self):
         from datetime import date
@@ -401,7 +407,8 @@ class References(unittest.TestCase):
         self.assertEqual(library(), [])
         self.assertNotIn("Texans", skills.get_games("when do the broncos play"))  # one team: its games only
         self.assertEqual(skills.league("when do the bears play next"), "NFL")
-        for other in ("who won the super bowl in 1998", "when do bulbs bloom", "what is the nfl", "how do bears hibernate"):
+        for other in ("who won the super bowl in 1998", "when do bulbs bloom", "what is the nfl", "how do bears hibernate", "any jazz concerts tonight?",
+                      "when does the zoo feed the bears today"):
             self.assertIsNone(skills.league(other), other)
         thursday = date(2026, 12, 24)
         self.assertEqual([d.day for d in skills.days_meant("nba this weekend", thursday)], [26, 27])

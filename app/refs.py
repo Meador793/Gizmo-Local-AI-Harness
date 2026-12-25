@@ -21,7 +21,7 @@ FORUMS = re.compile(r"(^|\.)(reddit|quora|pinterest|facebook|instagram|tiktok|x|
 SMALL = set("a an the of to in on at by for from with and or is are was were be been do does did can could should would will has "
             "have had what when where why how which who whom whose that this these those it its their there about explain tell me "
             "please between difference differences much many long true fact facts check my i s re not no yes than then so if as "
-            "hey hi hello whats whos wheres whens hows gizmo know find look book books read reading good best into over under more most".split())
+            "hey hi hello whats whos wheres whens hows gizmo know find look way ways book books read reading good best into over under more most".split())
 GROUP = re.compile(r"\b(inc|llc|ltd|staff|team|editors?|editorial|university|institute|association|society|foundation|center|"
                    r"centre|department|agency|news|press|contributors|organization|council|clinic|museum|library|"
                    r"administration|bureau|commission|service|committee|board|authority|college|school|hospital|office|group|company|"
@@ -36,14 +36,23 @@ def is_factual(text):
     return len(text.split()) >= 3 and bool(FACT.search(text) or listing) and not NOT_FACT.search(text) and not re.fullmatch(r"[^a-z]*", text, re.I)
 
 
+def _plain(text):
+    return re.sub(r"['’]", "", text.lower())
+
+
+def _stem(word):
+    """The part shared by "prune", "pruning" and "prunes"."""
+    return re.sub(r"(?<=\w{3})(ing|ed|es|e|s)$", "", word)
+
+
 def keywords(text):
-    return [w for w in re.findall(r"[a-z0-9']+", text.lower()) if w not in SMALL and len(w) > 1]
+    return [w for w in re.findall(r"[a-z0-9]+", _plain(text)) if w not in SMALL and len(w) > 1]
 
 
 def passage(text, words, size=READ):
     """The part of a page that is about the question, so a small model reads little and reads the right thing."""
     pieces = [text[i:i + size // 2] for i in range(0, min(len(text), 60000), size // 2)] or [""]
-    best = sorted(range(len(pieces)), key=lambda i: -sum(pieces[i].lower().count(w) > 0 for w in words))[:2]
+    best = sorted(range(len(pieces)), key=lambda i: -sum(_stem(w) in _plain(pieces[i]) for w in set(words)))[:2]
     return " … ".join(pieces[i].strip() for i in sorted(best))
 
 
@@ -148,12 +157,13 @@ def pages(question, words):
     when = skills.dated(question)
     searches = [pool.submit(skills.search_results, q) for q in ([when] if timely else [f"{question} ({scope})", question])]
     wait(searches, timeout=3)
-    links, hosts = [], set()
+    links, hosts, listed = [], set(), {}
     for title, snippet, url in (r for s in searches if s.done() and not s.exception() for r in s.result()):
         host = (urllib.parse.urlparse(url).hostname or "").removeprefix("www.")
         if host and host not in hosts and not FORUMS.search(host):
             hosts.add(host)
             links.append((rank(host, sites), url))
+            listed[url] = (title, snippet, host)
     if all(s.done() and s.exception() for s in searches):
         print("References:", searches[0].exception())
     trusted = sorted((x for x in links if x[0] is not None), key=lambda x: x[0])[:5]
@@ -174,9 +184,16 @@ def pages(question, words):
             p = job.result()
             if about(words, p["title"], p["text"]):  # one shared word isn't enough
                 text = passage(p["text"], keywords(when), READ * 2) if timely else passage(p["text"], words)
+                if timely and listed.get(p["url"], ("", ""))[1]:
+                    text = f"{listed[p['url']][1]}\n{text}"  # the search engine's own pick from the page
                 if timely and p.get("times"):  # the dates that match the question first
                     text = "\n".join(sorted(p["times"], key=lambda x: not _on(x, question))[:12]) + "\n" + text
                 found[timely or r is not None].append({**finish(p), "text": text, "trusted": r is not None})
+    if timely and len(found[True]) < 2:  # box offices and big shops often refuse programs: what the search says about them
+        opened = {s["url"] for s in found[True]}
+        found[True] += [{**finish({"title": listed[url][0], "site": listed[url][2], "url": url}), "trusted": r is not None,
+                         "text": "(Only the search result's summary; the page itself wasn't read.) " + listed[url][1]}
+                        for r, url in links[:6] if url not in opened and about(words, *listed[url][:2])]
     return found[True][:3] or found[False][:3]
 
 
@@ -189,7 +206,8 @@ def _on(line, question):
 
 def about(words, title, text):
     """Whether a paper or document is really about the question: most of its main words are there."""
-    return sum(w.rstrip("s") in f"{title} {text}".lower() for w in set(words)) >= max(1, round(len(set(words)) * .7))
+    text = _plain(f"{title} {text}")
+    return sum(_stem(w) in text for w in set(words)) >= max(1, round(len(set(words)) * .7))
 
 
 def _words_in(node):

@@ -17,9 +17,9 @@ CHECKS = {
     "NFL games": lambda: skills.get_games("nfl this weekend"),
     "NBA games": lambda: skills.get_games("nba this weekend"),
     "Other leagues": lambda: [skills.get_games(n + " today")[:90] for n in skills.LEAGUES],
-    "Concerts": lambda: [(s["short"], s["text"][:250]) for s in __import__("refs").lookup("concerts in chicago this weekend")[0]],
-    "Movies": lambda: [(s["short"], s["text"][:250]) for s in __import__("refs").lookup("what movies come out this weekend?")[0]],
-    "Opening hours": lambda: [(s["short"], s["text"][:250]) for s in __import__("refs").lookup("is costco open on new years day?")[0]],
+    "Concerts": lambda: [(s["short"], s["text"][:420]) for s in __import__("refs").lookup("concerts in chicago this weekend")[0]],
+    "Movies": lambda: [(s["short"], s["text"][:420]) for s in __import__("refs").lookup("what movies come out this weekend?")[0]],
+    "Opening hours": lambda: [(s["short"], s["text"][:420]) for s in __import__("refs").lookup("is costco open on new years day?")[0]],
     "The real miss": lambda: __import__("refs").lookup("hey, whats the best way to prune apple trees?")[0],
     "Weather": lambda: skills.get_weather("Paris"),
 }

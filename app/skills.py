@@ -398,7 +398,11 @@ def league(question):
     this = time.localtime().tm_year
     if not WHEN.search(question) or any(int(y) not in (this, this + 1) for y in re.findall(r"\b(?:19|20)\d\d\b", question)):
         return None
-    return next((name for name, (words, _) in LEAGUES.items() if re.search(words, question, re.I)), None)
+    # a team's name can be an ordinary word: "any jazz concerts tonight" isn't about Utah
+    team = (re.search(r"\b(games?|play(s|ing|offs?)?|scores?|vs|versus|against|win(ning)?|kick ?off|tip ?off|season|schedules?)\b", question, re.I)
+            and not re.search(r"\b(concerts?|festivals?|music|bands?|songs?|albums?|movies?|films?|shows?|zoo|theat(er|re)s?|club)\b", question, re.I))
+    return next((name for name, (words, _) in LEAGUES.items() if (m := re.search(words, question, re.I))
+                 and (team or re.search(r"nfl|nba|super bowl", m[0], re.I) or name not in ("NFL", "NBA"))), None)
 
 
 def days_meant(question, today):
