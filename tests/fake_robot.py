@@ -55,6 +55,14 @@ fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked')
             print("@@file " + json.dumps({"path": f"made/{name}", "size": len(text)}), flush=True)
         print("@@end", flush=True)
         continue
+    if "typed" in msg and "quietly" in msg["typed"]:
+        print("You:", msg["typed"], flush=True)
+        print("@@tool " + json.dumps({"id": 7, "name": "web_search", "args": {"query": "x"}, "state": "run"}), flush=True)
+        time.sleep(0.8)
+        print("@@tool " + json.dumps({"id": 7, "state": "done", "text": "results"}), flush=True)
+        print("@@tok " + json.dumps("Looked it up."), flush=True)
+        print("@@end", flush=True)
+        continue
     if "typed" in msg and "build" in msg["typed"]:
         print("You:", msg["typed"], flush=True)
         print("@@tool " + json.dumps({"id": 1, "name": "write_file", "args": {"path": "index.html", "content": "<h1>Hi</h1>"}, "state": "run"}), flush=True)

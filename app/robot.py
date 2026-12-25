@@ -313,9 +313,6 @@ def main():
                    "read_file), make one change at a time with edit_file, run the code with run_command to check it, "
                    "read any error and fix it, and keep going without waiting for the user until the task is done. "
                    "Then say in a few lines what you changed.")
-    if skill_names := skills.skill_list():
-        with_tools += ("\nBefore a task one of these skills covers, call use_skill to read it, then follow it:\n"
-                   + "\n".join(f"- {name}: {desc}" for name, desc in skill_names))
 
     import lessons
     print("Lessons:", lessons.consolidate())  # merge, promote and retire before the first message
@@ -332,7 +329,7 @@ def main():
         size_now = min(size_now, context)
         return {"num_ctx": size_now}
 
-    def request(text=""):
+    def request(text="", search=False):
         """The instructions, options and lessons for a turn. Ollama reuses what it read last time up to the first change,
         so the instructions stay the same whenever they can and the lessons go with the message instead."""
         learned = ""
@@ -343,7 +340,10 @@ def main():
         if text and history and AGREED.fullmatch(text):
             about = " ".join(m["content"][-400:] for m in history[-2:]) + " " + text
         tools = skills.tools_for(about) if "tools" in caps else []  # a model you added may lack tools
-        if tools and all(t in last_tools for t in tools):
+        if search and "tools" in caps:  # Gizmo's own lookup found nothing: let the model search in its own words
+            tools = [f for f in skills.TOOLS if f in tools or f in (skills.web_search, skills.read_webpage)] + [t for t in tools if t not in skills.TOOLS]
+        # a skill is only for the message it fits, so it never stays around for the next one
+        if tools and all(t in last_tools for t in tools) and (skills.use_skill in tools or skills.use_skill not in last_tools):
             tools = list(last_tools)  # the same set as before, though fewer would do: nothing to reread
         elif tools:
             last_tools[:] = tools
@@ -474,10 +474,8 @@ def main():
         return "\n\n".join(parts), [skills.smaller(skills.KNOWLEDGE / n) for n in pictures]  # text first: saved lists show it
 
     def reply(text):
-        prompt, extra, learned = request(text)
         import refs
         asked, sent = text, bool(skills.ATTACHED)
-        text, pictures = with_files(text)
         checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked)))
         sources, library = [], list
         if checked:
@@ -485,23 +483,32 @@ def main():
             about = asked
             if len(asked.split()) < 9 and re.search(r"\b(he|she|they|it|his|her|their)\b", re.sub(r"\bis it\b", "", asked, flags=re.I), re.I):  # "when was he born": look up who, too
                 before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
-                about = f"{before.split(chr(10))[0][:100]} {asked}".strip()
+                about = f"{before.split(chr(10))[0][:100]} {refs.ASIDE.sub('', asked)}".strip()
             sources, library = refs.lookup(about)
+        prompt, extra, learned = request(asked, checked and not sources)
+        text, pictures = with_files(text)
         look = bool(IDENTIFY.search(asked) or AGREED.fullmatch(asked)
                     or re.search(r"\b(pictures?|photos?|images?|screenshots?|look|see|it|this|that|there)\b", asked, re.I))
         before = earlier(prompt, text, look)
-        hint = refs.notes(sources) if sources else ""
+        hint = refs.notes(sources) if sources else "[Nothing is known for certain here. Search the web with web_search first, then answer.]" if checked and skills.web_search in extra.get("tools", ()) else ""
         if (pictures or any(m.get("images") for m in before)) and (IDENTIFY.search(asked) or AGREED.fullmatch(asked)):
             hint = CLUES
         if history and AGREED.fullmatch(asked):
             hint = "[The user said yes to what you offered. Do it now with your tools; don't ask again.] " + hint
         if learned:
             hint = f"[{learned}]\n{hint}".strip()
+        if skills.use_skill in extra.get("tools", ()):
+            hint += ("\n[Before a task one of these skills covers, read it with use_skill, then follow it:\n"
+                     + "\n".join(f"- {name}: {desc}" for name, desc in skills.skills_for(asked)) + "]")
         messages = [{"role": "system", "content": prompt}, *before,
                     {"role": "user", "content": text + (f"\n\n{hint}" if hint else ""), **({"images": pictures} if pictures else {})}]
-        said, worked = [], 0
-        steps = 50 if agent else 25
-        for _ in range(steps):  # tool calls, then the answer: building something can take many steps
+        said, worked, done = [], 0, None
+        building = any(f in extra.get("tools", ()) for f in (skills.write_file, skills.run_command))
+        steps = 50 if agent else 25 if building else 5  # building takes many steps; a question must not hold up the next one
+        for step in range(steps):  # tool calls, then the answer
+            if step == steps - 1 and not building:
+                extra.pop("tools", None)  # enough looked up: answer now
+                messages.append({"role": "user", "content": "[Answer now with what you found. If you didn't find it, say so.]"})
             calls, parts = [], []
             last = messages[-1]
             extra["options"] = room(messages, extra.get("tools", ()))
@@ -562,7 +569,11 @@ def main():
             messages.append({"role": "assistant", "content": "".join(parts), "tool_calls": calls})
             worked += 1
             for call in calls:
-                result = skills.run(call.function.name, call.function.arguments)
+                same, done = done, (call.function.name, json.dumps(call.function.arguments, sort_keys=True, default=str))
+                if done == same and done[0] != "run_command":  # a small model can get stuck asking for the same thing
+                    result = "You just did exactly this; its result is above. Use it to answer the user now."
+                else:
+                    result = skills.run(call.function.name, call.function.arguments)
                 messages.append({"role": "tool", "tool_name": call.function.name, "content": result})
         else:  # still working when the steps ran out: say so instead of stopping silently
             say(f"I stopped after {steps} steps. Say keep going to continue.")
@@ -597,8 +608,8 @@ def main():
             answer = brain.chat(model=MODEL, messages=messages + [{"role": "user", "content": ask}], keep_alive=KEEP,
                                 tools=[skills.learn_lesson], options={"num_ctx": size_now}, **no_think).message
             for call in answer.tool_calls or []:
-                if call.function.name == "learn_lesson":
-                    print("Reflection:", skills.run("learn_lesson", call.function.arguments))
+                if call.function.name == "learn_lesson" and not skills.WEB_READ:
+                    print("Reflection:", skills.learn_lesson(**call.function.arguments))
         except Exception as error:
             print("Reflection:", error)
 

@@ -14,24 +14,41 @@ HELLO = re.compile(r"^\W*((hey|hi|hello|yo|ok|okay|so|um|well|please|thanks|gizm
 FACT = re.compile(r"^\W*(who|whom|whose|what|when|where|why|how|which|is|are|was|were|does|do|did|can|could|has|have|will|"
                   r"should)('?s|'?re)?\b|\?\s*$|\b(explain|tell me (about|why|how)|facts?|history|define|meaning of|"
                   r"differences? between|compare|is it true|true that|fact.?check|how to|causes? of|evidence|research|studies)\b", re.I)
-NOT_FACT = re.compile(r"\b(you|your|yourself|gizmo|we|remember|weather|forecast|stocks?|dash ?board|my (schedule|calendar|appointments?|day))\b|"
+NOT_FACT = re.compile(r"\b(gizmo|remember|weather|forecast|stocks?|dash ?board|my (schedule|calendar|appointments?|day))\b|"
                       r"^\W*(please )?(write|draw|make|create|build|edit|fix|change|translate|rewrite|show me|give me a|save|run|"
-                      r"open|delete|turn|play)\b|\b(joke|poem|story|song)\b", re.I)
+                      r"open|delete|turn|play)\b|\bjokes?\b|^(?!\W*(who|what|which|when|where|why|how)).*\b(poem|story|song)\b", re.I)
+ASIDE = re.compile(r"^\W*(do you know|(can|could|would|will) you (please )?(tell me|find out|look up|explain))\b\W*(me )?", re.I)
+# what's left of a question to Gizmo about itself: "what do you like", "why did you say that"
+CHAT = set("you your yourself yours we our us like think feel want need help work made make name old come go say said tell told mean "
+           "talk answer search use favorite favourite wrong right doing today yesterday earlier just file files".split())
 FORUMS = re.compile(r"(^|\.)(reddit|quora|pinterest|facebook|instagram|tiktok|x|twitter|youtube|linkedin|amazon|ebay)\.com$")
 SMALL = set("a an the of to in on at by for from with and or is are was were be been do does did can could should would will has "
             "have had what when where why how which who whom whose that this these those it its their there about explain tell me "
             "please between difference differences much many long true fact facts check my i s re not no yes than then so if as "
-            "hey hi hello whats whos wheres whens hows gizmo know find look way ways book books read reading good best into over under more most".split())
+            "come comes came go went out you your he she him her his they them hey hi hello whats whos wheres whens hows gizmo know find look way ways book books read reading good best into over under more most".split())
 GROUP = re.compile(r"\b(inc|llc|ltd|staff|team|editors?|editorial|university|institute|association|society|foundation|center|"
                    r"centre|department|agency|news|press|contributors|organization|council|clinic|museum|library|"
                    r"administration|bureau|commission|service|committee|board|authority|college|school|hospital|office|group|company|"
                    r"federation|union|network|magazine|times|post|journal|government|national|international|american|world|health|the|of)\b", re.I)
 
 
+def about_gizmo(text):
+    """Whether "you" is Gizmo ("where do you come from"), not people in general ("how do you boil eggs") or a line from
+    a song ("where did you come from cotton eyed joe")."""
+    if not re.search(r"\b(you|your|yourself|we|our)\b", text, re.I):
+        return False
+    if re.match(r"\W*(do|did|are|were|can|could|will|would|have|should) (you|we)\b", text, re.I):
+        return True
+    told = [w for w in keywords(text) if w not in CHAT]
+    return len(told) < (3 if re.search(r"\b(did|were|have|are) (you|we)\b", text, re.I) else 2)
+
+
 def is_factual(text):
     """A question about the world, so worth checking; not small talk, a task, or something about Gizmo or the user's files."""
     import skills
-    text = HELLO.sub("", text)
+    text = ASIDE.sub("", HELLO.sub("", text))
+    if about_gizmo(text):
+        return False
     listing = re.search(rf"\b({skills.TIMETABLE})\b", text, re.I) and not re.search(r"\b(i|i'?m|my|our)\b", text, re.I)
     return len(text.split()) >= 3 and bool(FACT.search(text) or listing) and not NOT_FACT.search(text) and not re.fullmatch(r"[^a-z]*", text, re.I)
 
@@ -42,7 +59,7 @@ def _plain(text):
 
 def _stem(word):
     """The part shared by "prune", "pruning" and "prunes"."""
-    return re.sub(r"(?<=\w{3})(ing|ed|es|e|s)$", "", word)
+    return re.sub(r"(?<=\w{3})(ing|ed|es|e|s|d)$", "", word)  # d: "eyed" and "eye"
 
 
 def shared(words, text):
@@ -157,13 +174,13 @@ def pages(question, words):
     """Up to 3 pages about the question, really opened and read: trusted ones, or the open web only when none can be."""
     import skills
     sites = list(dict.fromkeys(site for t in topics(question) for site in TRUSTED[t][1]))
-    scope = " OR ".join(f"site:{site}" for site in sites[:6] or [".gov", ".edu"])
+    scope = " OR ".join(f"site:{site}" for site in sites[:6])
     pool = ThreadPoolExecutor(10)
     timely = bool(skills.TIMELY.search(question))  # who's on when: known to the organizer's own site, seldom to a .gov one
     when = skills.dated(question)
     place = skills.place_in(when).split()[:1] if timely else []  # a concert in another city is no answer
-    searches = [pool.submit(skills.search_results, q) for q in ([when] if timely else [f"{question} ({scope})", question])]
-    wait(searches, timeout=3)
+    searches = [pool.submit(skills.search_results, q) for q in ([when] if timely else [f"{question} ({scope})", question] if sites else [question])]  # each one uses up a free allowance
+    wait(searches, timeout=4.5)
     links, hosts, listed = [], set(), {}
     for title, snippet, url in (r for s in searches if s.done() and not s.exception() for r in s.result()):
         host = (urllib.parse.urlparse(url).hostname or "").removeprefix("www.")
@@ -183,10 +200,16 @@ def pages(question, words):
         return not timely or 2 * shared(words, p["title"] + " " + " ".join(listed.get(p["url"], ("", ""))[:2])) > len(set(words))
 
     jobs = [(r, pool.submit(skills.page, url)) for r, url in chosen]
-    good, trust = 0, {j: timely or r is not None for r, j in jobs}
+
+    def first(r, p):
+        """Whether a page goes before the others: a trusted site, if its title is about the question. Court records and
+        old speeches on .gov sites mention nearly everything once."""
+        return timely or (r is not None and 2 * shared(words, p["title"]) >= len(set(words)))
+
+    good, ranks = 0, {j: r for r, j in jobs}
     try:
-        for job in as_completed(trust, timeout=WAIT - 3.5):
-            good += trust[job] and not job.exception() and fits(job.result())
+        for job in as_completed(ranks, timeout=WAIT - 3.5):
+            good += not job.exception() and first(ranks[job], job.result()) and fits(job.result())
             if good == 2:  # enough to answer from: don't wait for the slowest site
                 break
     except TimeoutError:
@@ -198,17 +221,18 @@ def pages(question, words):
             p = job.result()
             if fits(p):  # one shared word isn't enough
                 text = passage(p["text"], keywords(when), READ * 2) if timely else passage(p["text"], words)
-                if timely and listed.get(p["url"], ("", ""))[1]:
-                    text = f"{listed[p['url']][1]}\n{text}"  # the search engine's own pick from the page
+                if listed.get(p["url"], ("", ""))[1]:
+                    text = f"{listed[p['url']][1]}\n{text}"  # the search engine's own pick first: pages often start with menus
                 if timely and p.get("times"):  # the dates that match the question first
                     text = "\n".join(sorted(p["times"], key=lambda x: not _on(x, question))[:12]) + "\n" + text
-                found[timely or r is not None].append({**finish(p), "text": text, "trusted": r is not None})
+                found[first(r, p)].append({**finish(p), "text": text, "trusted": r is not None})
     if timely and len(found[True]) < 2:  # box offices and big shops often refuse programs: what the search says about them
         opened = {s["url"] for s in found[True]}
         found[True] += [{**finish({"title": listed[url][0], "site": listed[url][2], "url": url}), "trusted": r is not None,
                          "text": "(Only the search result's summary; the page itself wasn't read.) " + listed[url][1]}
                         for r, url in links[:6] if url not in opened and about(words, *listed[url][:2])
                         and shared(place, " ".join(listed[url][:2])) == len(place)]
+    found[False].sort(key=lambda s: -shared(words, s["title"]))
     return found[True][:3] or found[False][:3]
 
 
@@ -309,7 +333,7 @@ def lookup(question):
     """(pages and papers read, a function giving the books found) for a question; both empty when offline or nothing fits.
     Books are only listed under the answer, so the answer doesn't wait for that search."""
     import skills
-    question = HELLO.sub("", question)
+    question = ASIDE.sub("", HELLO.sub("", question))
     if name := skills.league(question):  # who plays when: a real schedule, not whatever page a search turns up
         try:
             text = skills.get_games(question)

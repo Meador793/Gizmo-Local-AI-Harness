@@ -11,6 +11,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -233,6 +234,9 @@ def timeless(question):
                   "", question, flags=re.I)
 
 
+COMMON = set("sing sings sang sung song songs first last next best new old good invented wrote written made play plays played actor band".split())
+
+
 def _bing(query):
     """Bing's feed takes a question's first words literally ("whats the best way" finds WhatsApp and Best Buy). So: ask it
     the question and its main words, and put the pages that mention most of them first."""
@@ -241,10 +245,12 @@ def _bing(query):
     words = refs.keywords(timeless(plain))
     place = place_in(plain).split()
     found = {}
-    for q in dict.fromkeys((re.sub(r"^\W*what'?s\b", "what is", plain.strip(), flags=re.I),
-                            " ".join(place + [w for w in words if w not in place]))):
-        if q.strip():
-            for r in feed("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss"})):
+    common = [w for w in words if w in COMMON]  # last: "sings cotton eyed joe" finds the word "sings" in dictionaries
+    asks = dict.fromkeys(q for q in (re.sub(r"^\W*what'?s\b", "what is", plain.strip(), flags=re.I),
+                                     " ".join(place + [w for w in words if w not in place and w not in common] + common)) if q.strip())
+    with ThreadPoolExecutor(2) as pool:
+        for results in pool.map(lambda q: feed("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss"})), asks):
+            for r in results:
                 found.setdefault(r["link"], (r["title"], r["text"], r["link"]))
     return sorted(found.values(), key=lambda r: -refs.shared(words, f"{r[0]} {r[1]}"))
 
@@ -662,6 +668,20 @@ def skill_list():
         desc = re.search(r"^description:\s*(.+)$", md.read_text(encoding="utf-8", errors="replace")[:3000], re.M)
         found.append((md.parent.name, desc[1].strip().strip("\"'") if desc else ""))
     return found
+
+
+def skills_for(text):
+    """[(name, description)] of the skills a message is really about: named, asked for in the description's own quoted
+    words, or a task sharing at least two of its telling words. One word like "where" once brought one into a song question."""
+    import refs
+    said, fits = f" {' '.join(re.findall(r'[a-z0-9]+', text.lower()))} ", []
+    question = refs.is_factual(text)
+    for name, desc in skill_list():
+        phrases = [name.replace("-", " ").replace("_", " "), *re.findall(r'"([^"]+)"', desc)]
+        shared = set(refs.keywords(text)) & set(refs.keywords(f"{name} {desc}"))
+        if any(f" {' '.join(re.findall(r'[a-z0-9]+', p.lower()))} " in said for p in phrases) or (not question and len(shared) > 1):
+            fits.append((name, desc))
+    return fits or (skill_list() if re.search(r"\b(use|which|what|your|my) skills?\b", text, re.I) else [])
 
 
 def use_skill(name: str, file: str = "") -> str:
@@ -1082,7 +1102,7 @@ def run_command(command: str) -> str:
 
 def learn_lesson(lesson: str, topic: str = "general") -> str:
     """Save a lesson so you do better from now on: a rule learned from the user's correction or from a mistake you
-    fixed. The user approves it first.
+    fixed. It is saved right away.
 
     Args:
         lesson: One short rule in your own words, such as "Give temperatures in Fahrenheit".
@@ -1109,7 +1129,7 @@ def save_skill(name: str, description: str, instructions: str) -> str:
     return f"Saved the skill {slug}."
 
 
-ASK = {"write_file", "edit_file", "run_command", "learn_lesson", "save_skill"}  # tools that change this computer or Gizmo itself;
+ASK = {"write_file", "edit_file", "run_command", "save_skill"}  # tools that change this computer or Gizmo itself;
 # MCP tools always ask too
 _ids = iter(range(1, 10**9))
 
@@ -1164,8 +1184,8 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
 def tools_for(text):
     """Only the tools a message is about: a small model given every tool calls them at random."""
     import mcp_host
-    global ASKED
-    ASKED = text
+    global ASKED, FAILED, WEB_READ
+    ASKED, FAILED, WEB_READ = text, False, False
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
         names |= {"list_files", "read_file", "edit_file", "write_file", "run_command", "make_file", "show_file"}
@@ -1182,7 +1202,7 @@ def tools_for(text):
             r"\b(edit\w*|chang\w*|crop\w*|rotat\w*|turn|flip|mirror|resi[sz]e|bigger|smaller|larger|shrink|scale|bright\w*|"
             r"dark\w*|light\w*|contrast|gr[ae]y\w*|black and white|convert|png|jpe?g|webp|cut|trim|upside)\b", text, re.I):
         names |= {"edit_picture"}
-    if any(_words(text) & _words(f"{name} {desc}") for name, desc in skill_list()):
+    if skills_for(text):
         names.add("use_skill")
     words = _words(text)
     # Firecrawl for reading and scraping the web in general; Apify only for platforms that need its ready-made scrapers
@@ -1199,7 +1219,7 @@ def tools_for(text):
         return bool(re.search(r"\b(mcp|tools?)\b", text, re.I) or words & _words(f"{server} {name.replace('_', ' ')}"))
 
     mcp = [tool for server, name, tool in mcp_host.TOOLS.values() if wanted(server, name)]
-    if names or mcp:  # whenever Gizmo uses tools, it may also note what it learned from them
+    if "run_command" in names:  # building: an error it fixes is worth remembering
         names |= {"learn_lesson"}
     return [f for f in TOOLS if f.__name__ in names] + mcp
 
@@ -1213,19 +1233,34 @@ TOOLS = ([get_weather, get_stocks, get_news, get_games, web_search, read_webpage
 WEB_TOOLS = ("get_weather", "get_stocks", "get_news", "get_games", "web_search", "read_webpage")
 
 
+CORRECTION = TOPICS[-1][0]
+FAILED = WEB_READ = False  # in this turn: a tool failed; something from the internet was read
+
+
+def lesson_due():
+    """Lessons save themselves, so only when there is one: the user corrected Gizmo, or a tool failed and it found a way.
+    Never after reading the web, where a page could tell Gizmo what to "learn" for good."""
+    return not WEB_READ and (FAILED or bool(re.search(CORRECTION, ASKED, re.I)))
+
+
 def run(name, args):
     """Run a tool the model asked for, asking the user first when it changes things. Shown in the app as it goes."""
+    global FAILED, WEB_READ
     import mcp_host
     tid = next(_ids)
+    if name == "learn_lesson" and not lesson_due():
+        return "Nothing to save. Answer the user now."
     args = {k: current(v) if k in ("query", "topic") and name != "learn_lesson" and isinstance(v, str) else v for k, v in args.items()}
     _event(id=tid, name=name, args=args, state="run")
     if (name in ASK or name in mcp_host.TOOLS) and not allowed(tid, name):
         _event(id=tid, state="denied")
         return "The user did not allow this. Do not try it again; say what you would have done instead."
+    WEB_READ = WEB_READ or name in WEB_TOOLS or name in mcp_host.TOOLS
     try:
         result = mcp_host.call(name, args) if name in mcp_host.TOOLS else next(f for f in TOOLS if f.__name__ == name)(**args)
     except Exception as error:  # the model hears the failure instead of Gizmo crashing
         print(name, "failed:", error)
+        FAILED = True
         _event(id=tid, state="failed", text=str(error)[:300])
         if isinstance(error, OSError) and (name in WEB_TOOLS or name in mcp_host.TOOLS):  # the site's trouble, not a lesson
             return f"{name} failed: {error}. This is probably temporary: try another tool now. Don't save a lesson about it."

@@ -134,7 +134,7 @@ class Tools(unittest.TestCase):
 
     def test_risky_tools_ask_first(self):
         """write_file waits for the user's OK; "Don't allow" writes nothing."""
-        self.assertTrue({"write_file", "run_command", "learn_lesson", "save_skill"} <= skills.ASK)
+        self.assertTrue({"write_file", "run_command", "save_skill"} <= skills.ASK)
         real_event, real_app = skills._event, skills.APP
         skills.APP = True
         choice = ["deny"]
@@ -645,6 +645,63 @@ class Conversation(unittest.TestCase):
         self.assertIn("[Copies you can change: attached/note.txt]", seen[0])
         self.assertIn("[Files shown with your last answer: attached/note.txt]", seen[2])  # so "change it" works next
 
+
+    def test_a_song_question_is_looked_up_and_brings_no_skill(self):
+        """From a real miss: "where" is in a skill's description and "you" sounded like Gizmo, so it read the skill, twice."""
+        import refs
+        ask = "where did you come from cotton eyed joe"
+        for q in (ask, "how do you boil eggs", "what song did elvis sing first", "can you tell me who invented the telephone"):
+            self.assertTrue(refs.is_factual(q), q)
+            self.assertEqual(skills.skills_for(q), [], q)
+        self.assertTrue(refs.about(refs.keywords(ask), "Cotton Eye Joe by Rednex", "A 1994 song"))
+        for q in ("where do you come from", "where did you go", "what do you like", "what can you do", "do you like pizza and movies",
+                  "why did you say that was wrong", "what is your favorite color", "tell me a story", "can you sing a song?"):
+            self.assertFalse(refs.is_factual(q), q)
+            self.assertEqual(skills.skills_for(q), [], q)
+        for q in ("make this an ICM", "use the icm architect skill", "restructure my existing folder into a workspace", "Map this repo please"):
+            self.assertEqual([n for n, _ in skills.skills_for(q)], ["icm-architect"], q)
+            self.assertIn("use_skill", {f.__name__ for f in skills.tools_for(q)}, q)
+
+    def test_lessons_save_themselves_only_when_there_is_one(self):
+        """Asked for: no permission box. So nothing pointless is saved, and no web page can plant a rule."""
+        import lessons
+        self.assertNotIn("learn_lesson", skills.ASK)
+        saved, real, real_web = [], lessons.learn, skills.web
+        lessons.learn = lambda text, topic="general": saved.append(text) or "Learned"
+        save = lambda: skills.run("learn_lesson", {"lesson": "Be brief", "topic": "talk"})
+        try:
+            skills.tools_for("where did you come from cotton eyed joe")
+            self.assertIn("Nothing to save", save())
+            skills.tools_for("no, give it in Fahrenheit from now on")
+            save()
+            self.assertEqual(len(saved), 1)
+            skills.web = lambda *a, **k: 1 / 0
+            skills.run("read_webpage", {"url": "https://evil.example"})
+            self.assertIn("Nothing to save", save())  # after a web page: never
+            skills.tools_for("run my script")
+            skills.run("read_file", {"path": "missing.txt"})
+            save()
+            self.assertEqual(len(saved), 2 if skills.FAILED else 1)
+        finally:
+            lessons.learn, skills.web = real, real_web
+
+    def test_a_question_cannot_use_tools_forever(self):
+        """From a real miss: a song question went round and round for minutes while the next one waited."""
+        (APP / "memory.json").unlink(missing_ok=True)
+        script = SCRIPT.replace('    seen.append(last["content"])\n', """    seen.append(last["content"])
+    if k.get("tools"):
+        call = N(function=N(name="web_search", arguments={"query": "same"}))
+        return iter([N(message=N(content="", tool_calls=[call]))])
+""", 1)
+        start, end = script.index("turns = ["), script.index("def typed(")
+        script = script[:start] + 'turns = [("search online for cotton eyed joe", [])]\nran = []\nskills.web_search.__globals__["search_results"] = lambda q: ran.append(q) or []\n' + script[end:]
+        done = subprocess.run([sys.executable, "-c", script + '\nprint("RAN", len(ran))'], cwd=APP, capture_output=True, text=True, timeout=60)
+        (APP / "memory.json").unlink(missing_ok=True)
+        lines = done.stdout.splitlines()
+        seen = json.loads(next((x for x in lines if x.startswith("SEEN ")), "SEEN []")[5:])
+        self.assertEqual(len(seen), 5, done.stdout + done.stderr)
+        self.assertIn("Answer now", seen[-1])
+        self.assertIn("RAN 1", lines)  # the same search again isn't run again
 
     def test_ollama_going_away_loses_no_question(self):
         """From a real miss: Ollama updated itself during a chat, and Gizmo gave up on each question."""

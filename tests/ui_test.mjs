@@ -87,14 +87,20 @@ await p.waitForTimeout(1500);  // let the restart from the model switch finish
 await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 15000});
 await p.fill('#msg', 'build me a page'); await p.press('#msg', 'Enter');
 await p.waitForSelector('.tool:has-text("write_file") button:has-text("Allow once")');
+if (await p.evaluate(() => document.activeElement.tagName === 'BUTTON')) throw Error('the question took the keys from the message box');
 if (await p.$('.msg[data-pending]')) throw Error('"…" left above the tool card');
 await p.click('.tool button:has-text("Always allow")');
-await p.waitForSelector('.tool:has-text("Done.")');
 await p.waitForSelector('.msg.bot:has-text("I built your page.")');
 const order = await p.$$eval('#chat > *', els => els.map(e => e.className));
-if (order.indexOf('tool') > order.lastIndexOf('msg bot')) throw Error('reply not below the tool card: ' + order);
+if (order.includes('tool')) throw Error('the tool box stayed after the answer: ' + order);
 for (let i = 0; i < 30 && !(JSON.parse(fs.readFileSync(A + '/settings.json')).always_allow || []).includes('write_file'); i++) await p.waitForTimeout(100);
 if (!JSON.parse(fs.readFileSync(A + '/settings.json')).always_allow.includes('write_file')) throw Error('always not saved');
+// allowed before: no box at all, only the answer
+await p.fill('#msg', 'quietly look it up'); await p.press('#msg', 'Enter');
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Searching the web'));
+if (await p.$('.tool')) throw Error('a tool box shows for a tool that needs no permission');
+await p.waitForSelector('.msg.bot:has-text("Looked it up.")');
+await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'));
 // MCP servers in Settings
 await p.waitForSelector('#mcplist li:has-text("math")');
 await p.fill('#mcp', '{"mcpServers": [1]}'); await p.click('#mcpsave');

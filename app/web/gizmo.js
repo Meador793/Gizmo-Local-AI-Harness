@@ -114,39 +114,52 @@ function csvRows(text) {
   return rows.filter(r => r.some(x => x.trim()));
 }
 const cards = {};
-function toolCard(ev) {  // a tool Gizmo is using, under the message that asked for it
+const DOING = {web_search: 'Searching the web…', read_webpage: 'Reading a web page…', get_news: 'Checking the news…', get_weather: 'Checking the weather…',
+  get_stocks: 'Checking stock prices…', get_games: 'Checking the games…', search_knowledge: 'Looking in your files…', read_file: 'Reading a file…',
+  write_file: 'Writing a file…', edit_file: 'Editing a file…', run_command: 'Running a command…', make_file: 'Making a file…', make_dashboard: 'Making a dashboard…'};
+const tools = {};
+function toolCard(ev) {  // tools work quietly: the status line says what's going on, and a box appears only to ask for permission
+  const t = tools[ev.id] = {...tools[ev.id], ...ev};
   let c = cards[ev.id];
+  if (ev.state === 'run') {
+    log(`Tool: ${t.name} ${JSON.stringify(t.args || {}).slice(0, 300)}\n`);
+    if (live && live.dataset.pending === undefined) live = null;  // the words after a tool start a new message
+    say(DOING[t.name] || 'Working on it…');
+    return;
+  }
+  if (ev.state !== 'ask') {
+    c?.remove(); delete cards[ev.id]; delete tools[ev.id];
+    if (ev.state === 'failed') log(`Tool: ${t.name} failed: ${ev.text}\n`);
+    busyNow();
+    return;
+  }
   if (!c) {
     if (live?.dataset.pending !== undefined) live.remove();  // "…" waiting for words that come after the tool
-    live = null;  // the words after a tool go below it
+    live = null;
     EMPTY.hidden = true;
     c = cards[ev.id] = document.createElement('div');
-    c.className = 'tool'; c.dataset.name = ev.name;
+    c.className = 'tool'; c.dataset.name = t.name;
     const title = document.createElement('b'), args = document.createElement('pre'), status = document.createElement('div');
     status.className = 'state';
-    title.textContent = '🔨 ' + ev.name.replace('__', ' → ');
-    args.textContent = Object.entries(ev.args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
+    title.textContent = t.name.replace('__', ' → ');
+    args.textContent = Object.entries(t.args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
     c.append(title, args, status);
     $('chat').append(c);
   }
   const status = c.querySelector('.state');
   c.querySelector('.row')?.remove();
-  const words = {run: 'Working…', ask: 'Gizmo wants to do this. Allow it?', done: 'Done.', denied: 'Not allowed.', failed: 'It failed.'};
-  status.textContent = words[ev.state] + (ev.text ? '\n' + ev.text : '');
-  status.style.whiteSpace = 'pre-wrap';
-  if (ev.state === 'ask') {
-    const row = document.createElement('div'); row.className = 'row';
-    for (const [label, choice] of [['Allow once', 'once'], ['Always allow', 'always'], ["Don't allow", 'deny']]) {
-      const b = document.createElement('button');
-      if (choice === 'deny') b.className = 'quiet';
-      b.textContent = label;
-      b.onclick = () => api('answer', {id: ev.id, choice, tool: c.dataset.name}).catch(() => say("Gizmo isn't running."));
-      row.append(b);
-    }
-    c.append(row);
-    row.firstChild.focus();
-    say('Gizmo is waiting for your answer.');
+  status.textContent = 'Gizmo wants to do this. Allow it?';
+  const row = document.createElement('div'); row.className = 'row';
+  for (const [label, choice] of [['Allow once', 'once'], ['Always allow', 'always'], ["Don't allow", 'deny']]) {
+    const b = document.createElement('button');
+    if (choice === 'deny') b.className = 'quiet';
+    b.textContent = label;
+    b.onclick = () => api('answer', {id: ev.id, choice, tool: c.dataset.name}).catch(() => say("Gizmo isn't running."));
+    row.append(b);
   }
+  c.append(row);
+  if (document.activeElement !== $('msg')) row.firstChild.focus();  // never take the keys from someone typing: Enter would allow it
+  say('Gizmo is waiting for your answer.');
   $('chat').scrollTop = $('chat').scrollHeight;
 }
 // ---------- files Gizmo gives back, shown under its answer ----------
