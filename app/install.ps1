@@ -75,12 +75,17 @@ if (-not (Test-Path 'en_US-lessac-medium.onnx')) { Run 'venv\Scripts\python.exe'
 Run 'venv\Scripts\python.exe' @('-c', "from openwakeword.utils import download_models as d; d(['hey_jarvis_v0.1']); from faster_whisper import WhisperModel; WhisperModel('base.en')")
 
 Step 'Checking for an AI model'
-$ErrorActionPreference = 'Continue'  # Ollama's own warnings must not stop the install
-& $ollama list *> $null
-$down = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
-if ($down) { Start-Process $ollama -ArgumentList 'serve' -WindowStyle Minimized; Start-Sleep 5 }
-$models = (& $ollama list) | Select-Object -Skip 1 | Where-Object { $_.Trim() }
+# Asked over its local address, never with `ollama list`: that opens Ollama's app when it's closed, and PowerShell then waits for the app to close
+function Get-Models { (Invoke-RestMethod -UseBasicParsing -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 5).models }
+$started = $false; $models = $null
+foreach ($try in 1..300) {
+  try { $models = @(Get-Models | Where-Object { $_ }); break } catch { }
+  if ($try -eq 300) { throw 'Ollama is not answering. Open Ollama from the Start menu, then run the install line again.' }
+  if (-not $started -and -not (Get-Process 'OllamaSetup*' -ErrorAction SilentlyContinue)) {  # not while Ollama updates itself
+    Start-Process $ollama -ArgumentList 'serve' -WindowStyle Hidden; $started = $true
+  }
+  Start-Sleep 1
+}
 if (-not $models) { Run $ollama @('pull', 'qwen3.5:4b') }
 
 Step 'Putting a Gizmo icon on your desktop'

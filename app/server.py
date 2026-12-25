@@ -535,6 +535,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "bad model"})
             source = "\n".join(f"FROM ./{n}" for n in pieces + (["mmproj.gguf"] if (folder / "mmproj.gguf").exists() else []))
         (folder / "Modelfile").write_text(source + "\n", encoding="utf-8")
+        ensure_ollama()  # closed, the command below would open its app and wait for that to close
         try:
             result = subprocess.run([ollama_command(), "create", name, "-f", "Modelfile"], cwd=folder, capture_output=True,
                                     text=True, errors="replace", creationflags=HIDDEN)
