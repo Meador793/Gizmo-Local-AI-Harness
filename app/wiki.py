@@ -12,10 +12,11 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-CATALOG = "https://opds.library.kiwix.org/catalog/v2/entries?count=50&name="
+CATALOG = "https://opds.library.kiwix.org/catalog/v2/entries?count=-1&lang=eng&category=wikipedia"
 FILES = re.compile(r"https://([\w-]+\.)*kiwix\.org/([\w.-]+/)*[\w.-]+\.zim")  # only Kiwix's own addresses, always encrypted
 CHOICES = {  # what the window offers: (Kiwix's name, its flavour)
     "simple": ("wikipedia_en_simple_all", "nopic"),
+    "popular": ("wikipedia_en_top", "nopic"),
     "short": ("wikipedia_en_all", "mini"),
     "full": ("wikipedia_en_all", "nopic")}
 SPARE = 2 * 10**9  # disk space always left free
@@ -61,7 +62,7 @@ def state():
     drive = next((p for p in (where, *where.parents) if p.exists()), Path.home())
     return {**job, "folder": str(where), "file": file.name if file else "", "bytes": file.stat().st_size if file else 0,
             "date": dated(file.name) if file else "", "free": shutil.disk_usage(drive).free, "reader": reader(),
-            "part": any(where.glob("wikipedia_en_*.zim.part")) if where.is_dir() else False}
+            "part": any(where.glob("wikipedia_en*.zim.part")) if where.is_dir() else False}
 
 
 # ---------- the download ----------
@@ -70,8 +71,9 @@ def newest(choice):
     import skills
     name, flavour = CHOICES[choice]
     found = []
-    for entry in ET.fromstring(skills.web(CATALOG + name, timeout=30)).findall(".//{*}entry"):
-        if entry.findtext("{*}name") != name or entry.findtext("{*}flavour") != flavour:
+    for entry in ET.fromstring(skills.web(CATALOG, timeout=30)).findall(".//{*}entry"):
+        # Kiwix has renamed wikipedia_en_simple_all to wikipedia_en-simple_all before
+        if (entry.findtext("{*}name") or "").replace("-", "_") != name or entry.findtext("{*}flavour") != flavour:
             continue
         for link in entry.findall("{*}link"):
             url = link.get("href", "").removesuffix(".meta4")
@@ -88,7 +90,7 @@ def fetch(url, size, digest, where):
     where.mkdir(parents=True, exist_ok=True)
     final = where / url.rsplit("/", 1)[1]
     part = final.with_name(final.name + ".part")
-    for old in where.glob("wikipedia_en_*.zim.part"):
+    for old in where.glob("wikipedia_en*.zim.part"):
         if old != part:
             old.unlink()  # half of another copy, no use to this one
     have = part.stat().st_size if part.exists() else 0
@@ -171,7 +173,7 @@ def delete():
             break
         time.sleep(.1)
     file = installed()
-    for f in ([file] if file else []) + list(folder().glob("wikipedia_en_*.zim.part")):
+    for f in ([file] if file else []) + list(folder().glob("wikipedia_en*.zim.part")):
         f.unlink()
 
 
