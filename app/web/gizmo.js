@@ -376,7 +376,7 @@ function note(text) { EMPTY.hidden = true; const d = document.createElement('p')
 function line(text) {  // one line Gizmo printed
   if (text === '@@replay') { $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; live = null; return; }
   if (text === '@@starting') {  // a new conversation: the last one was saved
-    $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; running = true; live = null;
+    $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; running = true; live = null; sent.length = 0; answering = false;
     say('Getting ready… you can type now.'); refresh().catch(() => {}); return;
   }
   if (text.startsWith('@@exit')) {
@@ -388,6 +388,18 @@ function line(text) {  // one line Gizmo printed
   }
   if (text.startsWith('@@tool ')) { toolCard(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@file ')) { live = null; fileCard(JSON.parse(text.slice(7))); return; }
+  if (text.startsWith('@@brain')) {  // Ollama went away: Gizmo waits for it and then goes on with the same question
+    const why = text.slice(8);
+    if (why) {
+      log('Waiting for Ollama: ' + why + '\n');
+      say('Waiting for my brain (Ollama)…');
+      if (live?.dataset.pending !== undefined) live.textContent = 'My brain (Ollama) is updating or restarting. This can take a few minutes. Your questions are safe, and I’ll answer them when it’s back.';
+    } else {
+      if (live?.dataset.pending !== undefined) live.textContent = '…';
+      answering ? busyNow() : say('Getting ready… you can type now.');
+    }
+    return;
+  }
   if (text.startsWith('@@mcp ')) { mcpStatus(JSON.parse(text.slice(6))); return; }
   if (text.startsWith('@@tok ')) {  // a streamed piece of the reply
     live = live || bubble('bot', '');
@@ -400,16 +412,16 @@ function line(text) {  // one line Gizmo printed
     }
   } else if (text === '@@end') {
     if (live?.dataset.pending !== undefined) live.remove();  // a command or a problem: nothing more is coming
-    live = null; answering = false; ready();
+    live = null; answering = sent.length > 0; answering ? busyNow() : ready();
   }
   else if (text.startsWith('Loading: ')) say('Loading ' + text.slice(9));
   else if (text.startsWith('Reading ')) say(text);  // a picture being read: it can take a moment
   else if (text.startsWith('You: ')) {  // show at once that Gizmo heard, before its first word
     const b = bubble('you', text.slice(5)), mine = sent.findIndex(m => m.text === text.slice(5));
-    if (mine >= 0) { const [m] = sent.splice(mine, 1); if (m.files.length) filesIn(b, m.files); }
+    if (mine >= 0) { const [m] = sent.splice(mine, 1); m.waiting?.remove(); if (m.files.length) filesIn(b, m.files); }
     if (live?.dataset.pending !== undefined) live.remove();
     live = bubble('bot', '…'); live.dataset.pending = '';
-    answering = true; say('Gizmo is answering…');
+    answering = true; busyNow();
   } else if (text.startsWith('Robot: ')) {
     if (live?.dataset.pending !== undefined) { live.textContent = text.slice(7); delete live.dataset.pending; live = null; }
     else bubble('bot', text.slice(7));
@@ -422,6 +434,7 @@ function line(text) {  // one line Gizmo printed
     }
   }
 }
+function busyNow() { say('Gizmo is answering…' + (sent.length ? ` ${sent.length} more waiting.` : '')); }
 function listen() {
   const events = new EventSource('/api/events?t=' + encodeURIComponent(KEY));
   events.onmessage = e => line(e.data);
@@ -434,11 +447,23 @@ $('say').onsubmit = async e => {
   const mine = {text, files};
   sent.push(mine);  // before sending: Gizmo's echo of the message can arrive before the reply to this request
   try {
+    $('msg').value = '';  // cleared first, so the next question can be typed at once
+    attached = []; chips();
+    if (answering) {  // Gizmo is busy: show that this one is in line
+      mine.waiting = bubble('you', text);
+      mine.waiting.classList.add('waiting');
+      mine.waiting.dataset.who = 'You (waiting)';
+      busyNow();
+    }
     await api('say', {text, files});
-    $('msg').value = '';
-    attached = []; chips(); refresh();
+    refresh();
   }
-  catch { sent.splice(sent.indexOf(mine), 1); say('Gizmo is still starting. Try again in a moment.'); }
+  catch {
+    if (sent.includes(mine)) sent.splice(sent.indexOf(mine), 1);
+    mine.waiting?.remove();
+    if (!$('msg').value) $('msg').value = text;
+    attached = [...new Set([...files, ...attached])]; chips();
+    say('Gizmo is still starting. Try again in a moment.'); }
 };
 
 // ---------- settings ----------

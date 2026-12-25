@@ -81,6 +81,8 @@ def start():
     def pump():
         for line in p.stdout:
             broadcast(line.rstrip("\r\n"))
+            if line.startswith("@@brain "):  # Gizmo lost Ollama and is waiting for it
+                threading.Thread(target=ensure_ollama, args=(10,), daemon=True).start()
         code = p.wait()
         if p is proc:  # not one we stopped on purpose
             broadcast(f"@@exit {code}")
@@ -156,9 +158,38 @@ def ollama_command():
     return "ollama"
 
 
-def ensure_ollama():
-    if models() is not None:
+def ollama_updating():
+    """Whether Ollama's Windows installer is running. It updates by itself and closes Ollama for a few minutes."""
+    if os.name != "nt":
+        return False
+    try:
+        return "ollamasetup" in subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
+                                               timeout=20, creationflags=HIDDEN).stdout.lower()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+_starting = threading.Lock()  # one start at a time
+
+
+def ensure_ollama(patience=0):
+    """Start Ollama unless it answers. patience: seconds it gets to come back by itself first."""
+    if not _starting.acquire(blocking=False):
         return
+    try:
+        until = time.time() + patience
+        while models() is None:
+            if ollama_updating():  # starting it now would break the update; the installer opens it again when done
+                until = time.time() + 20
+            elif time.time() >= until:
+                _start_ollama()
+                return
+            time.sleep(1)
+    finally:
+        _starting.release()
+
+
+def _start_ollama():
     try:  # installed but not running: start it
         subprocess.Popen([ollama_command(), "serve"], creationflags=HIDDEN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:

@@ -4,6 +4,7 @@
 
 An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI model through [Ollama](https://ollama.com), streams its replies as you watch, and can listen for "Hey Gizmo" and talk back. Your conversations stay on your computer.
 
+- **Ask as fast as you like:** questions typed while Gizmo is answering wait in line and are answered in order. If Ollama updates itself or stops, Gizmo waits, starts it again and carries on with the same question.
 - **Type or talk:** text replies by default; turn on the microphone and the voice in Settings.
 - **Tools:** weather, stock market prices, this week's news on any topic (with dates and links), web search, and reading web pages. If one search service refuses or is down, Gizmo uses another, and it knows today's date, so it looks for current things. Ask when anything happens (concerts, movies, opening hours, releases, holidays) and "this weekend" is searched as real dates; games, TV channels and scores for the big leagues come straight from ESPN.
 - **Your own files:** add notes, PDFs and pictures as knowledge, attach them to a conversation, or add skills (folders with a `SKILL.md`).

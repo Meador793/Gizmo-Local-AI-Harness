@@ -126,6 +126,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
 .msg::before{content:attr(data-who);display:block;font-size:13px;font-weight:600;opacity:.85}
 .bot{align-self:flex-start}
 .you{align-self:flex-end;text-align:right;color:#ffe2d6}
+.msg.waiting{order:1;opacity:.65}  /* stays below the answers that come before it */
 .note{align-self:center;font-size:14px;opacity:.9;margin:0}
 .msg[data-pending]{animation:pulse 1s ease-in-out infinite alternate}
 #empty{margin:auto;text-align:center;max-width:36ch;font-size:17px}

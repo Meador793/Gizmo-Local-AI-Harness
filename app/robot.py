@@ -167,6 +167,13 @@ def handle(text, history, say, listen):
     return True
 
 
+def lost(error):
+    """Whether Ollama went away or broke down, rather than being slow or refusing this request."""
+    kind = type(error)
+    return (isinstance(error, ConnectionError) or getattr(error, "status_code", 0) >= 500
+            or (kind.__module__.startswith("httpx") and kind.__name__ != "ReadTimeout"))
+
+
 def sentences(tokens):
     """Group streamed tokens into sentences so speech starts before the reply is finished."""
     buf = ""
@@ -202,8 +209,29 @@ def main():
     print("Loading: the AI model…")
     # "brain" is another computer running Ollama; empty means this one.
     brain = ollama.Client(host=skills.SETTINGS.get("brain") or None, timeout=120)
-    # fail now if Ollama is unreachable or the model is missing; older Ollama lists no abilities
-    info = brain.show(MODEL)
+
+    def wait_for_brain(error):
+        """Ollama went away: it updates itself, which closes it for a few minutes, or it crashed. Wait for it, while the
+        app starts it again. New questions wait in line meanwhile. False if it isn't back in 10 minutes."""
+        for n in range(300):
+            error = " ".join(str(error).split()) or "no answer"  # one line
+            if n % 10 == 0:
+                print(f"@@brain {error}" if skills.APP else f"Waiting for Ollama: {error}", flush=True)
+            time.sleep(2)
+            try:
+                brain.list()
+                print("@@brain" if skills.APP else "Ollama is back.", flush=True)
+                return True
+            except Exception as problem:
+                error = problem
+        return False
+
+    try:  # fail now if the model is missing; older Ollama lists no abilities
+        info = brain.show(MODEL)
+    except Exception as error:
+        if not (lost(error) and wait_for_brain(error)):
+            raise
+        info = brain.show(MODEL)
     caps = set(info.capabilities or []) or {"tools", "thinking"}
     size = 0
     if skills.SETTINGS.get("brain"):  # another computer's memory can't be measured from here
@@ -492,7 +520,7 @@ def main():
 
                 started, chunk = time.monotonic(), None
                 try:
-                    for chunk in brain.chat(model=MODEL, messages=messages, stream=True, keep_alive=KEEP, **extra):
+                    for chunk in patient.chat(model=MODEL, messages=messages, stream=True, keep_alive=KEEP, **extra):
                         calls.extend(chunk.message.tool_calls or [])
                         full += chunk.message.content or ""
                         # Some models write their thinking into the answer: keep it out, and hold back a tag still arriving.
@@ -514,9 +542,21 @@ def main():
                         raise token
                     yield token
 
-            for sentence in sentences(tokens()):
-                say(sentence, shown=not skills.APP)  # the app already shows the streamed words
-                said.append(sentence)
+            before_step = len(said)
+            for attempt in range(4):
+                try:
+                    for sentence in sentences(tokens()):
+                        say(sentence, shown=not skills.APP)  # the app already shows the streamed words
+                        said.append(sentence)
+                    break
+                except Exception as error:
+                    if attempt == 3 or not lost(error) or not wait_for_brain(error):
+                        raise
+                    if parts and skills.APP:
+                        print("@@tok " + json.dumps("\n\n*(I was cut off. Starting again.)*\n\n"), flush=True)
+                    del said[before_step:]  # this answer starts over; earlier steps and the question stay
+                    calls.clear()
+                    parts.clear()
             if not calls:
                 break
             messages.append({"role": "assistant", "content": "".join(parts), "tool_calls": calls})

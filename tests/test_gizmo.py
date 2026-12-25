@@ -645,6 +645,48 @@ class Conversation(unittest.TestCase):
         self.assertIn("[Files shown with your last answer: attached/note.txt]", seen[2])  # so "change it" works next
 
 
+    def test_ollama_going_away_loses_no_question(self):
+        """From a real miss: Ollama updated itself during a chat, and Gizmo gave up on each question."""
+        (APP / "memory.json").unlink(missing_ok=True)
+        script = SCRIPT.replace('    seen.append(last["content"])\n', """    seen.append(last["content"])
+    if len(seen) == 1:
+        def cut():
+            yield N(message=N(content="Half an ans", tool_calls=None))
+            down.append(1); down.append(1)
+            raise ConnectionResetError("closed")
+        return cut()
+""", 1).replace("    def list(self): return N(models=[])", """    def list(self):
+        if down: down.pop(); raise ConnectionError("still down")
+        return N(models=[])""").replace("seen, kit, sizes =", "down = []; real_sleep = __import__('time').sleep; __import__('time').sleep = lambda s: real_sleep(0.01)\nseen, kit, sizes =")
+        start, end = script.index("turns = ["), script.index("def typed(")
+        script = script[:start] + 'turns = [("hello there", []), ("thanks a lot", [])]\n' + script[end:]
+        done = subprocess.run([sys.executable, "-c", script], cwd=APP, capture_output=True, text=True, timeout=60)
+        memory = (APP / "memory.json").read_text()
+        (APP / "memory.json").unlink(missing_ok=True)
+        lines = done.stdout.splitlines()
+        self.assertIn("@@brain closed", lines, done.stdout + done.stderr)
+        self.assertLess(lines.index("@@brain closed"), lines.index("@@brain"))  # waited until it was back
+        self.assertNotIn("can't reach my brain", done.stdout)
+        seen = json.loads(next(x for x in lines if x.startswith("SEEN "))[5:])
+        self.assertEqual([s.split("\n")[0] for s in seen], ["hello there", "hello there", "thanks a lot"])
+        self.assertNotIn("Half an ans", memory)  # the answer that was cut off isn't kept
+
+    def test_ollama_is_not_started_during_its_own_update(self):
+        code = """
+import server, time
+up, updating, started = [None], [True, True, False], []
+server.models = lambda: up[0]
+server.ollama_updating = lambda: updating.pop(0) if updating else False
+server._start_ollama = lambda: started.append(len(updating))
+clock = [0.0]
+server.time.time = lambda: clock[0]
+server.time.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+server.ensure_ollama(10)
+print(started, clock[0])
+"""
+        done = subprocess.run([sys.executable, "-c", code], cwd=APP, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stdout.split("\n")[0], "[0] 21.0", done.stderr)  # after the update, plus time to open by itself
+
     def test_a_picture_question_is_worked_out_and_yes_means_do_it(self):
         """From a real miss: "where is this" got a shrug, and "go for it" had neither the search tool nor the picture."""
         (APP / "memory.json").unlink(missing_ok=True)

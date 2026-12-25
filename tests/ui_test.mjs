@@ -243,6 +243,14 @@ const scale = await alone.locator('.charts svg[height]').evaluateAll(s => s.map(
 if (scale.some(x => Math.abs(x - 1) > .05)) throw Error('charts drawn at the wrong size: ' + scale);
 if (process.env.GIZMO_TEST_SHOT) await alone.screenshot({path: process.env.GIZMO_TEST_SHOT + '7.png', fullPage: true});
 await alone.close();
+// questions typed faster than Gizmo answers wait in line, in order
+for (const q of ['first quick question', 'second quick question', 'third quick question']) { await p.fill('#msg', q); await p.press('#msg', 'Enter'); }
+await p.waitForSelector('.msg.waiting:has-text("third quick question")');
+if (!/more waiting/.test(await p.textContent('#status'))) throw Error('status hides the waiting questions');
+await p.waitForFunction(() => !document.querySelector('.msg.waiting') && document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 15000});
+const lineUp = (await p.locator('.msg').allTextContents()).slice(-6).map(t => t.trim());
+if (lineUp.filter((_, i) => i % 2 === 0).join() !== 'first quick question,second quick question,third quick question'
+    || lineUp.some((t, i) => i % 2 && !t.startsWith('Hi there!'))) throw Error('questions out of order: ' + JSON.stringify(lineUp));
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));
