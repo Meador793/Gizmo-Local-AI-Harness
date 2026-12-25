@@ -21,6 +21,7 @@ CHECKS = {
     "Movies": lambda: [(s["short"], s["text"][:420]) for s in __import__("refs").lookup("what movies come out this weekend?")[0]],
     "Opening hours": lambda: [(s["short"], s["text"][:420]) for s in __import__("refs").lookup("is costco open on new years day?")[0]],
     "The real miss": lambda: __import__("refs").lookup("hey, whats the best way to prune apple trees?")[0],
+    "Offline Wikipedia's download": lambda: [(c, *__import__("wiki").newest(c)) for c in __import__("wiki").CHOICES],
     "Weather": lambda: skills.get_weather("Paris"),
 }
 failed = 0

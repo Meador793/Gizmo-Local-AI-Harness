@@ -280,6 +280,23 @@ if (!fs.readFileSync(A + '/lessons/weather.md', 'utf8').startsWith('- Give tempe
 if (!fs.readFileSync(A + '/lessons/RULES.md', 'utf8').startsWith('- Call me Ben')) throw Error('rules not saved');
 await p.click('#ltidy');
 await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Merged'));
+// offline Wikipedia: offered, then ready once a copy is there; Delete needs a second click
+await p.waitForSelector('#wgo:has-text("Download")');
+if (!/GB free there/.test(await p.textContent('#wsay'))) throw Error('free space not shown: ' + await p.textContent('#wsay'));
+fs.mkdirSync(A + '/../wiki', {recursive: true});
+const copy = A + '/../wiki/wikipedia_en_simple_all_nopic_2026-06.zim';
+fs.copyFileSync(A + '/../wikipedia_en_simple_all_nopic_2026-06.zim', copy);
+const second = await b.newPage(); await second.goto(p.url());
+await second.waitForFunction(() => /^Ready: .*June 2026/.test(document.querySelector('#wabout').textContent));
+if (await second.isVisible('#wget')) throw Error('download still offered beside a copy');
+if (process.env.GIZMO_TEST_SHOT) await second.locator('#wcard').screenshot({path: process.env.GIZMO_TEST_SHOT + 'wiki.png'}).catch(() => {});
+await second.evaluate(() => document.querySelector('#wdel').click());
+await second.waitForTimeout(300);
+if (!fs.existsSync(copy)) throw Error('one click deleted Wikipedia');
+await second.evaluate(() => document.querySelector('#wdel').click());
+for (let i = 0; i < 50 && fs.existsSync(copy); i++) await p.waitForTimeout(100);
+if (fs.existsSync(copy)) throw Error('Wikipedia not deleted');
+await second.close();
 // quit
 await p.click('#quit');
 await p.waitForFunction(() => document.querySelector('#status').textContent.includes('quit'));

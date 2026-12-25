@@ -516,7 +516,7 @@ async function refresh(again) {
   lists(st);
   if (model && model !== s.model) saveSettings();  // the saved model isn't installed: use one that is
 }
-const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'agent', 'references', 'speak', 'listen', 'city', 'workspace', 'apify', 'firecrawl'];
+const SETTINGS = ['mic', 'out', 'model', 'speed', 'think', 'agent', 'references', 'speak', 'listen', 'city', 'workspace', 'apify', 'firecrawl', 'tavily'];
 async function saveSettings() {
   await api('settings', {input: $('mic').value || null, output: $('out').value || null, model: $('model').value,
     speech_speed: +$('speed').value, think: $('think').checked, agent: $('agent').checked, references: $('references').checked, speak: $('speak').checked, listen: $('listen').checked,
@@ -802,6 +802,46 @@ dropZone($('kdrop'), 'kfile', files => addKnowledge(files, false));
 dropZone($('skilldrop'), 'skillfile', addSkills);
 dropZone($('talk'), 'clipfile', files => addKnowledge(files, true));
 // ---------- background pictures: add by dropping or choosing them, delete with a second click ----------
+// ---------- offline Wikipedia ----------
+{
+  const gb = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.ceil(n / 1e6)} MB`;
+  let timer, last, sure;
+  function wiki(w) {
+    last = w;
+    const busy = !!w.stage;
+    if (w.part) $('wwhich').value = w.part;  // carry on with the same copy
+    $('wcard').hidden = false;
+    $('wget').hidden = busy || !!w.file;
+    $('wgo').hidden = !!w.file; $('wgo').textContent = busy ? 'Pause' : w.part ? 'Continue download' : 'Download';
+    $('wgo').disabled = !w.reader && !busy;
+    $('wdel').hidden = busy || !(w.file || w.part);
+    if (document.activeElement !== $('wfolder')) $('wfolder').value = w.folder;
+    $('wabout').textContent = w.file ? `Ready: ${w.file} (${gb(w.bytes)}${w.date ? ', from ' + w.date : ''}). Any AI model can use it. Gizmo looks here when the internet is off or a search finds nothing, or when you say "Wikipedia" in your question.`
+      : 'Download Wikipedia once, and Gizmo can answer from it without the internet, with any AI model.';
+    $('wbar').hidden = w.stage !== 'downloading' || !w.size;
+    $('wbar').value = w.size ? w.got / w.size : 0;
+    $('wsay').textContent = !w.reader ? 'This needs one more part: run the Gizmo installer again, then come back here.'
+      : w.stage === 'checking' ? 'Checking that the file arrived whole. This can take a few minutes…'
+      : busy ? (w.size ? `${gb(w.got)} of ${gb(w.size)} (${Math.floor(100 * w.got / w.size)}%). Keep Gizmo open; you can go on chatting.` : 'Asking Kiwix for the newest copy…')
+      : w.error || (w.file ? '' : `${gb(w.free)} free there. Copies come from Kiwix, a nonprofit. If you close Gizmo, the download carries on from where it was.`);
+    clearTimeout(timer);
+    if (busy) timer = setTimeout(look, 1000);
+  }
+  const look = () => api('wiki').then(wiki).catch(() => {});
+  const ask = (body) => api('wiki', body).then(wiki).catch(e => { $('wsay').textContent = e.message; });
+  $('wgo').onclick = () => last && last.stage ? ask({do: 'stop'}) : ask({do: 'download', which: $('wwhich').value, folder: $('wfolder').value.trim()});
+  $('wdel').onclick = () => {
+    if (!$('wdel').classList.contains('sure')) {  // the first click only asks
+      $('wdel').classList.add('sure'); $('wdel').textContent = 'Click to delete for good';
+      sure = setTimeout(() => { $('wdel').classList.remove('sure'); $('wdel').textContent = 'Delete'; }, 4000);
+      return;
+    }
+    clearTimeout(sure); $('wdel').classList.remove('sure'); $('wdel').textContent = 'Delete';
+    ask({do: 'delete'});
+  };
+  look();
+}
+
 let backgrounds = [];
 function bgList(names) {
   backgrounds = names;

@@ -19,6 +19,7 @@ app/
   skills.py       Gizmo's tools: weather, stocks, web search/read, files in the workspace, approvals, citations
   mcp_host.py     connects MCP servers (Firecrawl, Apify, mcp.json)
   refs.py         sources and APA references for factual answers
+  wiki.py         offline Wikipedia: downloads a Kiwix .zim (resume, checksum) and finds articles in it with libzim
   dash.py         live dashboards: reads their data (CSV, JSON, stocks)
   lessons.py      self-improvement: lessons by topic, scores, consolidation, permanent rules
   web/            the window: index.html, gizmo.js, bg/ (17 backgrounds, milky-way is the default)
@@ -51,6 +52,8 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Offline Wikipedia (wiki.py, Settings card, `/api/wiki`): kept in `~/Gizmo Wikipedia` or `wiki_folder`, outside the app so updates keep it. Used only when nothing else was found, offline, or when "Wikipedia" is in the question (`refs.lookup`, `web_search`); never a trusted source, and labelled with its date. Kiwix renames files and hosts now and then: `newest()` matches loosely, and live_check.py asks for all four copies. libzim has no build for macOS 12, so both installers go on without it.
+- The Tavily key field in Settings never saved by itself; now it does.
 - The Windows installer hung at "Checking for an AI model" when Ollama was closed: `ollama list` opens Ollama's app, which inherits the output pipe, and PowerShell waits for it to close. install.ps1 now asks over HTTP. Never pipe or capture an `ollama` command while its server may be down. Replayed on real Windows. install-mac.sh had the same step and stopped there with an error; it now asks over HTTP too, for up to 5 minutes (replayed on a real Mac).
 - Ollama going away loses no question. Ollama's Windows app updates itself and closes for minutes (its installer runs taskkill): that once broke a chat. The engine waits (`wait_for_brain`, up to 10 minutes, `@@brain <why>` then `@@brain`) and starts the same answer again; `ensure_ollama` starts Ollama, but never while OllamaSetup is running. Checked on real Windows with real Ollama. Questions typed during an answer show as waiting and are answered in order.
 - Most messages are looked up (owner's rule): `refs.is_factual` says yes unless it's small talk, sums, a task, a skill, or the user's own things. `test_most_questions_are_looked_up` lists examples; add each new miss there.

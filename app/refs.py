@@ -361,7 +361,10 @@ def lookup(question):
     """(pages and papers read, a function giving the books found) for a question; both empty when offline or nothing fits.
     Books are only listed under the answer, so the answer doesn't wait for that search."""
     import skills
+    import wiki
     question = core(question)
+    if re.search(r"\bwikipedia\b", question, re.I) and (found := wiki.find(question)):  # asked for by name
+        return found, list
     if name := skills.league(question):  # who plays when: a real schedule, not whatever page a search turns up
         try:
             text = skills.get_games(question)
@@ -390,19 +393,24 @@ def lookup(question):
     papers = [s for group in papers for s in group]
     if papers:  # primary sources first; an ordinary web page isn't needed beside them
         read = [s for s in read if s["trusted"]]
-    return list({s["url"]: s for s in papers + read}.values())[:3], library
+    # offline, or nothing found: the downloaded Wikipedia, if there is one. Never beside or before a real source
+    return list({s["url"]: s for s in papers + read}.values())[:3] or wiki.find(question), library
 
 
 def notes(sources):
     """What the model gets to answer from."""
     return ("[Sources Gizmo just opened. Answer from them, not from memory. After each fact, cite its source exactly as shown in "
-            "the brackets. Take numbers from the first source that has them. If they don't answer the question, use web_search if you have it; otherwise say so. Don't write a reference list; the app adds it.\n\n"
+            "the brackets. " + ("These come from an offline copy of Wikipedia, so they may be out of date. " if any(s.get("offline") for s in sources) else "")
+            + "Take numbers from the first source that has them. If they don't answer the question, use web_search if you have it; otherwise say so. Don't write a reference list; the app adds it.\n\n"
             + "\n\n".join(f"({s['short']}) {s['title']}\n{s['text']}" for s in sources)
             + ("\n\nOther search results, to compare with:\n" + sources[0]["others"] if sources and sources[0].get("others") else "") + "]")
 
 
 def listing(answer, sources, library, own_list=False):
     """The reference list that goes under an answer."""
+    if sources and all(s.get("offline") for s in sources):
+        out = ["## From your offline Wikipedia (anyone can edit it, so check anything important)\n" + "\n".join("- " + apa(s) for s in sources)]
+        return "\n\n".join(out + (["## Nonfiction books on this (not read by Gizmo)\n" + "\n".join("- " + apa(b) for b in library)] if library else []))
     cited = [s for s in sources if s["short"].rsplit(", ", 1)[0].strip('"').lower() in answer.lower()]
     heading = "Sources Gizmo opened" if own_list else "References" if cited else "References to check this against"
     if sources and not any(s.get("trusted", True) for s in cited or sources):

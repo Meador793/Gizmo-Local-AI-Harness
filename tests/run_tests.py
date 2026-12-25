@@ -38,7 +38,8 @@ def screen():
                                                  {"role": "assistant", "content": "Hi"}]))
     port = test_gizmo.free_port()
     ollama = subprocess.Popen([sys.executable, str(TESTS / "fake_ollama.py"), str(port), str(log)])
-    env = dict(os.environ, GIZMO_NO_WINDOW="1", GIZMO_OLLAMA=f"http://127.0.0.1:{port}",
+    test_gizmo.make_wiki(work / "wikipedia_en_simple_all_nopic_2026-06.zim")  # the screen test puts it in place
+    env = dict(os.environ, GIZMO_NO_WINDOW="1", GIZMO_WIKI=str(work / "wiki"), GIZMO_OLLAMA=f"http://127.0.0.1:{port}",
                GIZMO_ROBOT=f'"{sys.executable}" -u "{TESTS / "fake_robot.py"}"')
     server = subprocess.Popen([sys.executable, "server.py"], cwd=app, env=env)
     try:

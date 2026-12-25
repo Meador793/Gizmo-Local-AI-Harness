@@ -101,7 +101,7 @@ a{color:inherit;font-weight:600}
 #bglist{list-style:none;padding:0;margin:12px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
 #bglist li{font-size:13px}#bglist img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block}
 #bglist .row{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px}
-#bglist button{font-size:12px;padding:4px 8px;min-height:0}#bglist button.sure{background:#b3261e;color:#fff;border-color:#b3261e}
+#bglist button{font-size:12px;padding:4px 8px;min-height:0}button.quiet.sure{background:#b3261e;color:#fff;border-color:#b3261e}
 .prog{margin-top:10px}.prog progress{width:100%;height:12px;accent-color:var(--accent)}.prog span{display:block;margin-top:4px;font-size:13px;color:var(--ink)}
 .list{list-style:none;padding:0;margin:8px 0 0}
 #skilllist{max-height:300px;overflow-y:auto}  /* some people add hundreds */
@@ -184,6 +184,23 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
       <p class="hint">Gizmo restarts by itself with new settings. It can check the weather and stocks, search the web and read web pages.</p>
       <div class="row"><button class="quiet" id="quit">Quit Gizmo</button></div>
       <p class="hint">Closing this window quits Gizmo too. Either way, the AI model is unloaded from Ollama so it stops using memory.</p>
+    </div>
+    <div class="card" id="wcard" hidden>
+      <h2>Offline Wikipedia</h2>
+      <p class="hint" id="wabout"></p>
+      <div id="wget">
+        <label for="wwhich">Which copy (in English, without pictures)</label>
+        <select id="wwhich">
+          <option value="simple">1 GB: Simple English, short</option>
+          <option value="popular" selected>3.5 GB: popular articles, full</option>
+          <option value="short">14 GB: every article, openings only</option>
+          <option value="full">53 GB: every article, full</option>
+        </select>
+        <label for="wfolder">Folder to keep it in (a different drive is fine)</label><input id="wfolder" spellcheck="false">
+      </div>
+      <div class="row"><button class="quiet" id="wgo">Download</button><button class="quiet" id="wdel" hidden>Delete</button></div>
+      <progress id="wbar" max="1" value="0" style="width:100%" aria-label="Wikipedia download" hidden></progress>
+      <p class="hint" id="wsay" role="status"></p>
     </div>
     <div class="card" id="bgcard">
       <h2>Backgrounds</h2>

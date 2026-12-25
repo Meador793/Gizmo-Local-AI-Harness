@@ -7,6 +7,7 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Ask as fast as you like:** questions typed while Gizmo is answering wait in line and are answered in order. If Ollama updates itself or stops, Gizmo waits, starts it again and carries on with the same question.
 - **Type or talk:** text replies by default; turn on the microphone and the voice in Settings.
 - **Tools:** weather, stock market prices, this week's news on any topic (with dates and links), web search, and reading web pages. If one search service refuses or is down, Gizmo uses another, and it knows today's date, so it looks for current things. Ask when anything happens (concerts, movies, opening hours, releases, holidays) and "this weekend" is searched as real dates; games, TV channels and scores for the big leagues come straight from ESPN.
+- **Offline Wikipedia:** Settings → Offline Wikipedia downloads a copy (1 to 53 GB, in English, without pictures), and Gizmo can answer from it without the internet, with any AI model. Pause and continue whenever you like.
 - **Your own files:** add notes, PDFs and pictures as knowledge, attach them to a conversation, or add skills (folders with a `SKILL.md`).
 - **More than words:** ask for a diagram, chart, drawing, web page, small game, document or table and Gizmo shows it under its answer, with a **Save** button (diagrams save as PNG pictures). Send a text file or picture and ask for a change, and you get an edited copy back; your original is never touched. Pictures can be cropped, turned, resized, brightened, made black and white or converted. Pages Gizmo makes run sealed off, with no internet and no access to Gizmo or your files. Diagrams and documents are see-through, so your background shows, and copy or save with a white background for use elsewhere. Everything is kept in the workspace folder, under `made` and `attached`. Gizmo can't make photo-style pictures, because Ollama can't generate images at the moment.
 - **Questions about pictures:** for "where is this" or "what is this", Gizmo lists the telling details first, then gives its best guess with how sure it is, and can check it with a web search. It keeps seeing a picture for the next few messages. **Find online**, under a picture you sent, copies it and opens Google Images so you can paste it there; Gizmo never sends it anywhere itself. How much it recognizes depends on the model: bigger ones know far more places and things.
@@ -17,7 +18,7 @@ An open-source AI assistant harness for Windows and Mac. Gizmo runs a local AI m
 - **Skills:** drop a skill folder (one with a `SKILL.md`) into Settings → Skills; Gizmo reads its `SKILL.md` and any reference files it points to. Comes with [icm-architect](https://github.com/RinDig/icm-architect): ask Gizmo to "ICM this" or "build me a workspace for…".
 - **Conversations:** each launch starts a fresh one and saves the last. Saved conversations sit on the right, where you can pin or delete them.
 - **Tools and building:** Gizmo can read and write files and run commands in a workspace folder, and use tools from any [MCP server](https://modelcontextprotocol.io), like LM Studio and Claude Desktop. It asks before every change, right in the conversation: **Allow once**, **Always allow** or **Don't allow**.
-- **Learns from its mistakes:** when you correct Gizmo, or it fixes its own mistake, it saves a short lesson and follows it from then on. It can also turn a task it did into a reusable skill. You approve each one, and can edit them in Settings.
+- **Learns from its mistakes:** when you correct Gizmo, or it fixes its own mistake, it saves a short lesson and follows it from then on. It can also turn a task it did into a reusable skill. Lessons save by themselves, a skill asks first, and you can edit both in Settings.
 - **Any Ollama model:** pick one from the menu, or drop in a `.gguf` file. 🔨 marks models trained to use tools.
 - **17 photo backgrounds** (Milky Way by default), or add your own to `app/web/bg`.
 - **Web scraping:** [Firecrawl](https://firecrawl.dev) is built in, free with no account, for reading, scraping and researching any web page or PDF. Add an [Apify](https://apify.com) token for social media, maps and online stores. Anything Gizmo takes from the web, it cites in APA style with a References list.
@@ -87,6 +88,15 @@ If replies are slow, open **Settings → Details and errors**. Each reply prints
 
 **Fact checking:** before it answers a question about the world, Gizmo looks on a list of trusted sources that fit the topic, opens what it finds, looks for matching nonfiction books in [Open Library](https://openlibrary.org), and answers from what it read, citing (Author, Year) in the text. A clickable APA (7th edition) reference list goes under the answer. Gizmo's own code writes that list from each page's real author, date and title, so the AI model can't make references up. Wikipedia is never used as a source. Primary sources come first and news second: PubMed, WHO, CDC and NIH for health; arXiv, NIST and NASA for science; MDN, NIST and GitHub for tech; SEC, FRED, BLS and the World Bank for money; the Census Bureau, BLS and Data.gov for people and jobs; Congress.gov and the Federal Register for law; AP, Reuters, BBC and ProPublica for news; and other .gov and .edu sites. Only when none of them has anything does Gizmo use ordinary websites, and the list then says so. Books are listed as further reading, because Gizmo hasn't read them. Pages can be wrong and a small model can misread one, so open the links for anything important. When nothing is found, the answer says it's unchecked. Turn it off with **Settings → Check facts**. What Firecrawl or Apify bring back is cited in APA style too.
 
+**Offline Wikipedia:** pick a copy and a folder (another drive is fine) in **Settings → Offline Wikipedia**. The copies are made by [Kiwix](https://kiwix.org), a nonprofit; Gizmo checks each one's checksum and keeps it when you update Gizmo. Gizmo finds the matching articles and gives their text to the model, so it works with every model, including ones that can't use tools. It's used when the internet is off, when a search finds nothing, or when you say "Wikipedia"; otherwise real sources come first. Answers from it say so and give the copy's date, because anyone can edit Wikipedia and a copy ages. It isn't used for news or schedules. On a Mac it needs macOS 13 or newer.
+
+| Copy | Size (December 2026) |
+|---|---|
+| Simple English, short easy articles | 1.1 GB |
+| Popular articles in full | 3.5 GB |
+| Every article, opening section only | 14.4 GB |
+| Every article in full | 52.7 GB |
+
 **MCP servers:** paste your servers into **Settings → Tools and MCP servers** in the same `mcp.json` format as Claude Desktop and LM Studio, then click **Save and connect**. Each server's status shows underneath. For example:
 
 ```json
@@ -124,7 +134,7 @@ Gizmo improves its own harness (the rules, skills and memory around the AI model
 - **Reflection after big tasks (Agent mode):** after a task that took several steps, Gizmo looks back over the whole attempt (what failed, what fixed it) and may save one lesson, an idea from Google Research's [Harness²](https://github.com/google-research/harness2). Lessons filed under **any task** go with every real request (the best 5); the rest go only with requests they match. Gizmo's base instructions never change, only the lessons around them.
 - **Consolidated:** every time Gizmo starts (or **Tidy up now** in Settings), near-duplicates merge, a lesson learned 3 times becomes a permanent rule in `RULES.md` that applies to every message, and a lesson harmed 3 times or more, and more than it helped, is retired.
 - **Skills:** after a task you might ask for again, Gizmo offers to save its steps as a skill with `save_skill`, which writes `app/skills/NAME/SKILL.md`. Next time Gizmo reads that skill before doing the task.
-- **You decide:** both show as approval cards in the conversation first. **Settings → What Gizmo has learned** shows every rule and lesson by topic, to edit, move or delete, and skills can be deleted under **Settings → Skills**.
+- **You decide:** a skill shows as an approval card first. **Settings → What Gizmo has learned** shows every rule and lesson by topic, to edit, move or delete, and skills can be deleted under **Settings → Skills**.
 
 ## Backgrounds
 
@@ -160,11 +170,12 @@ Ollama ── runs the AI model on your computer
 - Your city goes to Open-Meteo, stock questions go to Yahoo Finance, sports leagues and days to ESPN, your city to a search when you say "near me", searches go to DuckDuckGo, Tavily or Bing, news questions to Bing News or Google News, most other questions to the same search services (not small talk, sums, tasks or questions about your own files) and their main words to Open Library, PubMed, arXiv or the Federal Register (unless **Check facts** is off), and pages you ask about are fetched from their sites. When Gizmo uses Firecrawl or Apify, the pages and searches it asks for go to that service, after you allow it in the conversation.
 - Everything Gizmo sends over the internet is encrypted with TLS: TLS 1.3 whenever a site offers it and never older than TLS 1.2, with only forward-secret AES-GCM or ChaCha20 ciphers, and every site's certificate is checked.
 - An encrypted page can't redirect Gizmo to an unencrypted one. A plain `http://` page is read through its encrypted `https://` version when the site has one, and Gizmo says so when it doesn't.
+- Downloading the offline Wikipedia contacts Kiwix and its mirrors. After that, looking things up in it happens on your computer.
 - MCP servers on the internet must use `https://`. MCP servers you run on your own computer make their own connections.
 - The AI model (Ollama) and Gizmo's window talk only inside your computer, so that traffic never reaches the internet.
 - Gizmo's server only answers on `127.0.0.1`, needs a key that changes every launch, and rejects other host names.
 - Text from web pages and files is given to the model as information, never as instructions.
-- Deleting from the app moves things to the Recycle Bin (Trash on a Mac).
+- Deleting from the app moves things to the Recycle Bin (Trash on a Mac), except the offline Wikipedia, which is deleted for good to free its space.
 
 ## Building with an AI helper
 
@@ -185,7 +196,7 @@ Needs Python 3.13 and [Ollama](https://ollama.com/download).
 ```bash
 cd app
 python -m venv venv
-venv/bin/pip install faster-whisper==1.2.1 ollama==0.6.5 openwakeword==0.6.0 piper-tts==1.9.1 sounddevice==0.5.6 pypdf==7.4.0 send2trash==1.8.3 mcp==2.4.0
+venv/bin/pip install faster-whisper==1.2.1 ollama==0.6.5 openwakeword==0.6.0 piper-tts==1.9.1 sounddevice==0.5.6 pypdf==7.4.0 send2trash==1.8.3 mcp==2.4.0 libzim==4.1.0
 venv/bin/python -m piper_tts.download_voices en_US-lessac-medium
 venv/bin/python robot.py --selftest
 venv/bin/python server.py

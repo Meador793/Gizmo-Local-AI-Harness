@@ -28,6 +28,7 @@ APP = None
 def setUpModule():
     global APP, skills, lessons, mcp_host
     APP = Path(tempfile.mkdtemp(prefix="gizmo-test-")) / "app"
+    os.environ["GIZMO_WIKI"] = str(APP.parent / "wiki")  # never your own offline Wikipedia
     shutil.copytree(REPO / "app", APP, ignore=SKIP)
     (APP / "settings.json").write_text(json.dumps({"name": "Gizmo", "model": "qwen3.5:4b"}))
     sys.path.insert(0, str(APP))
@@ -308,6 +309,143 @@ def fake_web(url, data=None, **headers):
              "subject": ["Meteorological optics", "Nonfiction", "Sky"], "language": ["eng"]},
             {"key": "/works/OL3W", "title": "Unsorted Blue Sky", "author_name": ["A B"], "first_publish_year": 2000}]}).encode()
     return PAGES[url].encode()
+
+
+ARTICLES = {
+    "Mount Everest": "<table class='infobox'><tr><td>Elevation</td><td>8,848.86 m</td></tr></table><p>Mount Everest is Earth's highest "
+                     "mountain above sea level.<sup class='reference'>[7]</sup></p><p>It was first climbed in 1953 by Edmund Hillary.</p>",
+    "Everest (film)": "<p>Everest is a 2015 film about climbers on the mountain.</p>",
+    "Photosynthesis": "<p>Photosynthesis is how plants turn sunlight and water into sugar.</p>"}
+
+
+def make_wiki(path):
+    """A tiny Wikipedia copy in the same kind of file Kiwix makes."""
+    from libzim.writer import Creator, Hint, Item, StringProvider
+
+    class Article(Item):
+        def __init__(self, title, html):
+            super().__init__()
+            self.title, self.html = title, html
+
+        def get_path(self):
+            return self.title.replace(" ", "_")
+
+        def get_title(self):
+            return self.title
+
+        def get_mimetype(self):
+            return "text/html"
+
+        def get_contentprovider(self):
+            return StringProvider(f"<html><body>{self.html}</body></html>")
+
+        def get_hints(self):
+            return {Hint.FRONT_ARTICLE: True}
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with Creator(str(path)).config_indexing(True, "eng") as made:
+        for title, html in ARTICLES.items():
+            made.add_item(Article(title, html))
+        made.set_mainpath("Mount_Everest")
+
+
+class OfflineWikipedia(unittest.TestCase):
+    def setUp(self):
+        import refs
+        import wiki
+        self.refs, self.wiki, self.web = refs, wiki, skills.web
+        self.where = wiki.folder()
+        skills.web = self.offline
+
+    def tearDown(self):
+        skills.web = self.web
+        skills._resting.clear()
+        shutil.rmtree(self.where, ignore_errors=True)
+
+    def offline(self, *a, **k):
+        raise OSError("no internet")
+
+    def test_answers_come_from_it_when_offline(self):
+        self.assertEqual(self.refs.lookup("how tall is mount everest?")[0], [])  # no copy yet
+        with self.assertRaises(OSError):
+            skills.web_search("mount everest height")
+        make_wiki(self.where / "wikipedia_en_simple_all_nopic_2026-06.zim")
+        sources, library = self.refs.lookup("hey, how tall is mount everest?")
+        self.assertEqual(sources[0]["title"], "Mount Everest")
+        self.assertIn("8,848.86 m", sources[0]["text"])
+        self.assertNotIn("[7]", sources[0]["text"])
+        self.assertIn("may be out of date", self.refs.notes(sources))
+        under = self.refs.listing("It is 8,848.86 m (Wikipedia, 2026).", sources, library())
+        self.assertIn("From your offline Wikipedia (anyone can edit it", under)
+        self.assertIn("- Wikipedia. (2026, June). *Mount Everest*. https://en.wikipedia.org/wiki/Mount_Everest", under)
+        title = lambda q: [s["title"] for s in self.wiki.find(q)][:1]
+        self.assertEqual(title("who first climbed everest"), ["Mount Everest"])
+        self.assertEqual(title("how do plants make sugar from sunlight"), ["Photosynthesis"])
+        self.assertEqual(title("what does wikipedia say about photosynthesis?"), ["Photosynthesis"])
+        for nothing in ("who was napoleon", "latest news about everest", "is everest open tomorrow"):  # not in it, or about right now
+            self.assertEqual(title(nothing), [], nothing)
+        self.assertIn("offline copy of Wikipedia", skills.web_search("mount everest height"))
+
+    def test_a_real_source_comes_first(self):
+        import socket as net
+        make_wiki(self.where / "wikipedia_en_simple_all_nopic_2026-06.zim")
+        real, net.getaddrinfo, skills.web = net.getaddrinfo, lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))], fake_web
+        try:
+            self.assertFalse([s for s in self.refs.lookup("Why is the sky blue?")[0] if s.get("offline")])
+        finally:
+            net.getaddrinfo = real
+
+    def test_the_newest_copy_is_found(self):
+        entry = lambda flavour, month: (f'<entry><name>wikipedia_en_all</name><flavour>{flavour}</flavour><link type="application/x-zim" length="7" '
+                                        f'href="https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_all_{flavour}_{month}.zim"/></entry>')
+        skills.web = lambda *a, **k: ('<feed xmlns="http://www.w3.org/2005/Atom">' + entry("nopic", "2026-03") + entry("nopic", "2026-09")
+                                      + entry("mini", "2026-10") + entry("nopic", "2026-11").replace("wikipedia_en_all", "wikipedia_en-simple_all") + "</feed>").encode()
+        self.assertEqual(self.wiki.newest("full"), ("https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_all_nopic_2026-09.zim", 7))
+        self.assertIn("en-simple_all_nopic_2026-11", self.wiki.newest("simple")[0])
+        with self.assertRaises(ValueError):
+            self.wiki.newest("popular")
+
+    def test_a_download_carries_on_and_damage_is_noticed(self):
+        import hashlib
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        data, asked = os.urandom(3_000_000), []
+
+        class Files(BaseHTTPRequestHandler):
+            def do_GET(self):
+                start = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+                asked.append(start)
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(data) - start))
+                self.end_headers()
+                self.wfile.write(data[start:start + 1_500_000])  # the connection breaks off half way
+
+            def log_message(self, *a):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Files)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/wikipedia_en_all_mini_2026-06.zim"
+        self.where.mkdir(parents=True)
+        mine = self.where / "my-own.txt"
+        mine.write_text("keep")
+        try:
+            done = self.wiki.fetch(url, len(data), hashlib.sha256(data).hexdigest(), self.where)
+            self.assertEqual(done.read_bytes(), data)
+            self.assertGreater(asked[1], 0)  # not from the beginning
+            done.unlink()
+            half = self.where / "wikipedia_en-simple_all_nopic_2026-06.zim.part"
+            half.write_bytes(b"x")
+            self.assertEqual(self.wiki.state()["part"], "simple")  # so Continue doesn't start another copy
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                self.wiki.fetch(url, len(data), "0" * 64, self.where)
+            with self.assertRaisesRegex(ValueError, "free space"):
+                self.wiki.fetch(url, 10**17, "0" * 64, self.where)
+        finally:
+            server.shutdown()
+            server.server_close()
+            self.wiki.job.update(stage="", got=0, size=0)
+        self.assertEqual([f.name for f in self.where.iterdir()], ["my-own.txt"])  # nothing half done left, nothing else touched
 
 
 class References(unittest.TestCase):
