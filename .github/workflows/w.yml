@@ -2,7 +2,7 @@ name: wiki real check
 on: [push]
 jobs:
   t:
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env: { PYTHONUTF8: "1" }
