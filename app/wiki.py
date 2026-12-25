@@ -194,7 +194,7 @@ def _article(html):
     # the first real paragraph; menus of related articles often come before it
     first = next((i for i, (tag, t) in enumerate(pieces) if tag == "p" and len(t) > 60), 0)
     text = " ".join(t for _, t in pieces[first:]) or clean(html)
-    return text[:600], f"{clean(box)} {text[600:]}".strip()
+    return text[:500], f"{clean(box)} {text[500:]}".strip()
 
 
 def _stems(text):
@@ -203,7 +203,7 @@ def _stems(text):
 
 
 def _titles(asked):
-    """(how many main words, address) for every run of words in the question that could be an article's name, longest first.
+    """(how many main words, address, its place in the question) for every run of words in the question that could be an article's name, longest first.
     Wikipedia redirects common wordings, so "capital of australia" is the address of Canberra."""
     import refs
     import skills
@@ -217,10 +217,10 @@ def _titles(asked):
             sentence = " ".join(run)
             for name in dict.fromkeys((sentence[0].upper() + sentence[1:], sentence.lower().capitalize(),
                                        " ".join(w.lower() if i and w.lower() in refs.SMALL else w[0].upper() + w[1:] for i, w in enumerate(run)))):
-                yield len(main), name.replace(" ", "_")
+                yield len(main), name.replace(" ", "_"), range(start, start + size)
 
 
-def find(question, many=2):
+def find(question, many=3):
     """The articles a question is about, as sources for refs.py; [] when there is no copy, no match, or it's about right now."""
     import refs
     import skills
@@ -240,8 +240,12 @@ def find(question, many=2):
         from libzim.suggestion import SuggestionSearcher
         zim = Archive(str(file))  # opened for each question and let go, so the file can be deleted or replaced
         paths = {}  # address: main words of the question that are exactly this article's name
-        for count, path in _titles(asked):
+        taken = []
+        for count, path, place in _titles(asked):
+            if any(place[0] in t and place[-1] in t and place != t for t in taken):
+                continue  # part of a longer name already found: not "Independence" beside "Declaration of independence"
             if zim.has_entry_by_path(path):
+                taken.append(place)
                 real = zim.get_entry_by_path(path).get_item().path
                 paths[real] = max(count, paths.get(real, 0))
         for path in SuggestionSearcher(zim).suggest(" ".join(main)).get_results(0, 5):
@@ -262,13 +266,13 @@ def find(question, many=2):
             opening, rest = _article(bytes(item.content).decode("utf-8", "replace"))
             if len(opening) < 60 or re.search(r"\b(may|can|could) (also )?(refer to|mean)\b", opening[:200]):
                 continue
-            text = f"{opening} … {refs.passage(rest, words)}"
+            text = f"{opening} … {refs.passage(rest, words, 1000)}"
             has, name, start = _stems(f"{item.title} {text}"), set(_stems(item.title)) - refs.SMALL, set(_stems(f"{item.title} {opening}"))
             count = lambda wanted, there: sum(refs._stem(w) in there or ROMAN.get(w) in there for w in wanted)
             if exact < 2 and count(main, set(has)) < max(1, round(len(main) * .7)):
                 continue  # mentions a word or two of it, but isn't about it
             named = count(words, name)
-            score = (3 * exact + 2 * named * named / max(1, len(name)) + count(main, start) + 1.5 * count(words, set(has))
+            score = ((3 * exact if exact > 1 else 2 * exact) + 2 * named * named / max(1, len(name)) + count(main, start) + 1.5 * count(words, set(has))
                      + 1.5 * len(pairs & set(zip(has, has[1:]))))
             ranked.append((score, item.title, text))
         ranked.sort(key=lambda r: -r[0])

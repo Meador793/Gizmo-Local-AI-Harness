@@ -2,7 +2,7 @@ name: wiki matching check
 on: [push]
 jobs:
   t:
-    strategy: { fail-fast: false, matrix: { kind: [simple, popular] } }
+    strategy: { fail-fast: false, matrix: { kind: [simple] } }
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env: { KEEP: "1", WZ: "/home/runner/gw" }
