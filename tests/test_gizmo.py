@@ -927,7 +927,8 @@ class Release(unittest.TestCase):
     @unittest.skipUnless(shutil.which("bash") and shutil.which("zip") and os.name != "nt", "needs bash and zip")
     def test_the_installer_never_waits_for_ollamas_app(self):
         """From a real miss: `ollama list` opened Ollama's app and the install hung until the app was closed."""
-        self.assertNotRegex(re.sub(r"(?m)#.*$", "", (APP / "install.ps1").read_text(encoding="utf-8")), r"\$ollama list")
+        for installer in ("install.ps1", "install-mac.sh"):
+            self.assertNotRegex(re.sub(r"(?m)#.*$", "", (APP / installer).read_text(encoding="utf-8")), r"(?i)\$ollama\"? list")
 
     def test_windows_zip_has_no_installer(self):
         """Defender flags a zip that double-clicks into a downloading script, so the installer stays out of it."""

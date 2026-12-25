@@ -79,11 +79,16 @@ step 'Downloading the voice and the ears'
 venv/bin/python -c "from openwakeword.utils import download_models as d; d(['hey_jarvis_v0.1']); from faster_whisper import WhisperModel; WhisperModel('base.en')"
 
 step 'Checking for an AI model'
-if ! "$OLLAMA" list >/dev/null 2>&1; then
-  open -g -a Ollama 2>/dev/null || ("$OLLAMA" serve >/dev/null 2>&1 &)
-  sleep 5
-fi
-if [ -z "$("$OLLAMA" list 2>/dev/null | tail -n +2)" ]; then "$OLLAMA" pull qwen3.5:4b; fi
+# Asked over its local address, never with `ollama list`: that opens Ollama's app when it's closed, and no answer isn't "no models"
+MODELS=''
+for try in $(seq 300); do
+  if MODELS="$(curl -fsS -m 5 http://127.0.0.1:11434/api/tags 2>/dev/null)"; then break; fi
+  if [ "$try" = 300 ]; then trap - ERR; fail 'Ollama is not answering. Open Ollama from your Applications, then double-click Install Gizmo (Mac) again.'; fi
+  if [ "$try" = 1 ]; then open -g -a Ollama 2>/dev/null || true; fi
+  if [ "$try" = 30 ]; then nohup "$OLLAMA" serve >/dev/null 2>&1 & fi  # its app didn't open, or waits for a click
+  sleep 1
+done
+if ! grep -q '"name"' <<< "$MODELS"; then "$OLLAMA" pull qwen3.5:4b; fi
 
 step 'Putting a Gizmo app on your desktop'
 APP="$HOME/Desktop/Gizmo.app"
