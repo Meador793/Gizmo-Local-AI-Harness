@@ -340,6 +340,77 @@ class References(unittest.TestCase):
         self.assertIn("to check this against", self.refs.listing("It just is.", pages, []))
         self.assertIn("unchecked", self.refs.listing("It just is.", [], []))
 
+    def test_a_greeting_or_one_shared_word_never_picks_the_page(self):
+        """From a real miss: "hey, whats the schedule for the nfl playoffs this weekend?" was answered from hey.com."""
+        ask = "hey, whats the best way to prune apple trees?"
+        self.assertTrue(self.refs.is_factual(ask))
+        self.assertFalse(self.refs.is_factual("hey, write a poem about trees"))
+        self.assertNotIn("hey", self.refs.keywords(ask))
+        asked, fake = [], skills.web
+        skills.web = lambda url: asked.append(url) or fake(url)
+        self.assertEqual(self.refs.lookup(ask)[0], [])  # the pages found are about the sky
+        self.assertFalse([u for u in asked if "q=hey" in u])
+
+    def test_any_schedule_is_looked_up_with_real_dates(self):
+        """Not only sports: concerts, shows, opening hours, releases."""
+        from datetime import date
+        for yes in ("whats playing at the movies this weekend?", "concerts in chicago this weekend", "is costco open on christmas?",
+                    "what time does target close tonight?", "when does the next season of the bear come out"):
+            self.assertTrue(self.refs.is_factual(yes) and skills.TIMELY.search(yes), yes)
+            self.assertIn("web_search", {f.__name__ for f in skills.tools_for(yes)}, yes)
+        for no in ("i have a dentist appointment tomorrow", "whats on my schedule tomorrow?", "i went to two concerts this weekend"):
+            self.assertFalse(self.refs.is_factual(no), no)
+        self.assertIsNone(skills.TIMELY.search("Why is the sky blue?"))  # still the trusted sources
+        today = date.today()
+        event = {"@type": "MusicEvent", "name": "Jazz Night concert", "startDate": f"{today}T19:30", "location": {"name": "Town Hall"}}
+        shop = {"openingHoursSpecification": [{"dayOfWeek": ["https://schema.org/Friday"], "opens": "09:00", "closes": "17:00"}]}
+        html = f'<title>Concerts</title><script type="application/ld+json">{json.dumps([event, shop])}</script>' + "Jazz concert tonight in town. " * 20
+        asked = []
+
+        def web(url):
+            asked.append(url)
+            return (b'<a class="result__a" href="https://hall.example/x">t</a><a class="result__snippet" href="#">s</a>'
+                    if "duckduckgo" in url else html.encode() if "hall.example" in url else fake_web(url))
+
+        skills.web = web
+        source = self.refs.lookup("hey, any jazz concerts tonight?")[0][0]
+        self.assertTrue(source["text"].startswith(f"Jazz Night concert: {today} 19:30, Town Hall\nOpen Friday 09:00 to 17:00"), source["text"][:200])
+        search = next(u for u in asked if "duckduckgo" in u)
+        self.assertIn(f"{today:%B}+{today.day}+{today.year}", search)
+        self.assertNotIn("site%3A", search)
+
+    def test_games_come_from_a_real_schedule(self):
+        from datetime import date
+        game = lambda n, when, state, **more: {"id": str(n), "name": "Buffalo Bills at Denver Broncos" if n else "Houston Texans at Philadelphia Eagles",
+            "date": when, "status": {"type": {"state": state, "shortDetail": "Final"}}, "competitions": [{"broadcasts": [{"names": ["Netflix"]}],
+            "competitors": [{"homeAway": "home", "score": "20", "team": {"displayName": "Philadelphia Eagles"}},
+                            {"homeAway": "away", "score": "17", "team": {"displayName": "Houston Texans"}}]}]}
+        board = {"week": {"number": 16}, "events": [game(1, "2026-12-25T21:30Z", "pre"), game(0, "2026-12-25T01:15Z", "post")],
+                 "leagues": [{"season": {"type": {"name": "Regular Season"}}, "calendar": [{"label": "Postseason", "entries": [
+                     {"label": "Wild Card", "detail": "Jan 13-19", "endDate": "2999-01-20T07:59Z"}]}]}]}
+        asked = []
+        skills.web = lambda url: asked.append(url) or json.dumps(board).encode()
+        ask = "hey, whats the schedule for the nfl playoffs this weekend?"
+        (source,), library = self.refs.lookup(ask)
+        self.assertEqual(asked, ["https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"])  # the whole NFL week
+        self.assertIn("NOT started", source["text"])
+        self.assertIn("Wild Card Jan 13-19", source["text"])
+        self.assertIn("Houston Texans 17, Philadelphia Eagles 20", source["text"])
+        self.assertRegex(source["text"], r"Bills at Denver Broncos: \w+, December \d+, \d+:30 [AP]M on Netflix")
+        self.assertRegex(self.refs.apa(source), r"^ESPN\. \(n\.d\.\)\. \*NFL scoreboard\*\. Retrieved .* from https://www\.espn\.com/nfl/scoreboard$")
+        self.assertEqual(library(), [])
+        self.assertNotIn("Texans", skills.get_games("when do the broncos play"))  # one team: its games only
+        self.assertEqual(skills.league("when do the bears play next"), "NFL")
+        for other in ("who won the super bowl in 1998", "when do bulbs bloom", "what is the nfl", "how do bears hibernate"):
+            self.assertIsNone(skills.league(other), other)
+        thursday = date(2026, 12, 24)
+        self.assertEqual([d.day for d in skills.days_meant("nba this weekend", thursday)], [26, 27])
+        self.assertEqual([d.day for d in skills.days_meant("nba last weekend", thursday)], [19, 20])
+        self.assertEqual([d.day for d in skills.days_meant("nba last night", thursday)], [23])
+        self.assertEqual([d.day for d in skills.days_meant("nba this weekend", date(2026, 12, 27))], [27])
+        skills.web = lambda url: 1 / 0  # the schedule is down: the ordinary lookup, not a crash
+        self.assertEqual(self.refs.lookup(ask)[0], [])
+
     def test_papers_and_rules_come_from_the_official_services(self):
         first = lambda q: self.refs.apa(self.refs.lookup(q)[0][0])
         self.assertEqual(first("Does caffeine affect sleep?"),

@@ -450,7 +450,7 @@ def main():
         import refs
         asked, sent = text, bool(skills.ATTACHED)
         text, pictures = with_files(text)
-        checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and refs.is_factual(asked)
+        checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked)))
         sources, library = [], list
         if checked:
             print("Reading sources to check this against…", flush=True)

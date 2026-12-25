@@ -9,17 +9,19 @@ from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 
 WAIT = 7  # the most seconds to spend looking things up before answering without
 READ = 700  # letters of each source the model reads: every extra page of text makes it slower to start
+# said to Gizmo, not part of the question: "hey, whats the schedule" once found an email service called HEY
+HELLO = re.compile(r"^\W*((hey|hi|hello|yo|ok|okay|so|um|well|please|thanks|gizmo|good (morning|afternoon|evening))\b\W*)+", re.I)
 FACT = re.compile(r"^\W*(who|whom|whose|what|when|where|why|how|which|is|are|was|were|does|do|did|can|could|has|have|will|"
-                  r"should)('s|'re)?\b|\?\s*$|\b(explain|tell me (about|why|how)|facts?|history|define|meaning of|"
+                  r"should)('?s|'?re)?\b|\?\s*$|\b(explain|tell me (about|why|how)|facts?|history|define|meaning of|"
                   r"differences? between|compare|is it true|true that|fact.?check|how to|causes? of|evidence|research|studies)\b", re.I)
-NOT_FACT = re.compile(r"\b(you|your|yourself|gizmo|we|remember|weather|forecast|stocks?|dash ?board)\b|"
+NOT_FACT = re.compile(r"\b(you|your|yourself|gizmo|we|remember|weather|forecast|stocks?|dash ?board|my (schedule|calendar|appointments?|day))\b|"
                       r"^\W*(please )?(write|draw|make|create|build|edit|fix|change|translate|rewrite|show me|give me a|save|run|"
                       r"open|delete|turn|play)\b|\b(joke|poem|story|song)\b", re.I)
 FORUMS = re.compile(r"(^|\.)(reddit|quora|pinterest|facebook|instagram|tiktok|x|twitter|youtube|linkedin|amazon|ebay)\.com$")
 SMALL = set("a an the of to in on at by for from with and or is are was were be been do does did can could should would will has "
             "have had what when where why how which who whom whose that this these those it its their there about explain tell me "
             "please between difference differences much many long true fact facts check my i s re not no yes than then so if as "
-            "book books read reading good best into over under more most".split())
+            "hey hi hello whats whos wheres whens hows gizmo know find look book books read reading good best into over under more most".split())
 GROUP = re.compile(r"\b(inc|llc|ltd|staff|team|editors?|editorial|university|institute|association|society|foundation|center|"
                    r"centre|department|agency|news|press|contributors|organization|council|clinic|museum|library|"
                    r"administration|bureau|commission|service|committee|board|authority|college|school|hospital|office|group|company|"
@@ -28,7 +30,10 @@ GROUP = re.compile(r"\b(inc|llc|ltd|staff|team|editors?|editorial|university|ins
 
 def is_factual(text):
     """A question about the world, so worth checking; not small talk, a task, or something about Gizmo or the user's files."""
-    return len(text.split()) >= 3 and bool(FACT.search(text)) and not NOT_FACT.search(text) and not re.fullmatch(r"[^a-z]*", text, re.I)
+    import skills
+    text = HELLO.sub("", text)
+    listing = re.search(rf"\b({skills.TIMETABLE})\b", text, re.I) and not re.search(r"\b(i|i'?m|my|our)\b", text, re.I)
+    return len(text.split()) >= 3 and bool(FACT.search(text) or listing) and not NOT_FACT.search(text) and not re.fullmatch(r"[^a-z]*", text, re.I)
 
 
 def keywords(text):
@@ -139,7 +144,9 @@ def pages(question, words):
     sites = list(dict.fromkeys(site for t in topics(question) for site in TRUSTED[t][1]))
     scope = " OR ".join(f"site:{site}" for site in sites[:6] or [".gov", ".edu"])
     pool = ThreadPoolExecutor(10)
-    searches = [pool.submit(skills.search_results, q) for q in (f"{question} ({scope})", question)]
+    timely = bool(skills.TIMELY.search(question))  # who's on when: known to the organizer's own site, seldom to a .gov one
+    when = skills.dated(question)
+    searches = [pool.submit(skills.search_results, q) for q in ([when] if timely else [f"{question} ({scope})", question])]
     wait(searches, timeout=3)
     links, hosts = [], set()
     for title, snippet, url in (r for s in searches if s.done() and not s.exception() for r in s.result()):
@@ -150,8 +157,9 @@ def pages(question, words):
     if all(s.done() and s.exception() for s in searches):
         print("References:", searches[0].exception())
     trusted = sorted((x for x in links if x[0] is not None), key=lambda x: x[0])[:5]
-    jobs = [(r, pool.submit(skills.page, url)) for r, url in trusted + [x for x in links if x[0] is None][:3]]
-    good, trust = 0, {j: r is not None for r, j in jobs}
+    chosen = links[:6] if timely else trusted + [x for x in links if x[0] is None][:3]
+    jobs = [(r, pool.submit(skills.page, url)) for r, url in chosen]
+    good, trust = 0, {j: timely or r is not None for r, j in jobs}
     try:
         for job in as_completed(trust, timeout=WAIT - 3.5):
             good += trust[job] and not job.exception()
@@ -164,9 +172,19 @@ def pages(question, words):
     for r, job in jobs:
         if job.done() and not job.exception() and len(job.result()["text"]) > 200 and job.result()["title"]:
             p = job.result()
-            if any(w in (p["title"] + p["text"]).lower() for w in words):
-                found[r is not None].append({**finish(p), "text": passage(p["text"], words), "trusted": r is not None})
+            if about(words, p["title"], p["text"]):  # one shared word isn't enough
+                text = passage(p["text"], keywords(when), READ * 2) if timely else passage(p["text"], words)
+                if timely and p.get("times"):  # the dates that match the question first
+                    text = "\n".join(sorted(p["times"], key=lambda x: not _on(x, question))[:12]) + "\n" + text
+                found[timely or r is not None].append({**finish(p), "text": text, "trusted": r is not None})
     return found[True][:3] or found[False][:3]
+
+
+def _on(line, question):
+    """Whether an event's line is on one of the days the question means."""
+    import skills
+    from datetime import date
+    return any(d.isoformat() in line for d in skills.days_meant(question, date.today()))
 
 
 def about(words, title, text):
@@ -256,6 +274,15 @@ def books(words):
 def lookup(question):
     """(pages and papers read, a function giving the books found) for a question; both empty when offline or nothing fits.
     Books are only listed under the answer, so the answer doesn't wait for that search."""
+    import skills
+    question = HELLO.sub("", question)
+    if name := skills.league(question):  # who plays when: a real schedule, not whatever page a search turns up
+        try:
+            text = skills.get_games(question)
+            return [{**finish({"title": f"{name} scoreboard", "author": "ESPN", "site": "ESPN", "url": text.rsplit(" ", 1)[1].rstrip(")")}),
+                     "text": text, "trusted": True}], list
+        except Exception as error:
+            print("Games:", error)
     words, kinds = keywords(question), topics(question)
     pool = ThreadPoolExecutor(5)
     services = [f for f, wanted in ((pubmed, {"health"}), (arxiv, {"science", "tech"}), (federal_register, {"law"})) if words and wanted & set(kinds)]
@@ -283,7 +310,7 @@ def lookup(question):
 def notes(sources):
     """What the model gets to answer from."""
     return ("[Sources Gizmo just opened. Answer from them, not from memory. After each fact, cite its source exactly as shown in "
-            "the brackets. Take numbers from the first source that has them. If they don't answer the question, say so. Don't write a reference list; the app adds it.\n\n"
+            "the brackets. Take numbers from the first source that has them. If they don't answer the question, use web_search if you have it; otherwise say so. Don't write a reference list; the app adds it.\n\n"
             + "\n\n".join(f"({s['short']}) {s['title']}\n{s['text']}" for s in sources) + "]")
 
 

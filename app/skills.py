@@ -253,6 +253,36 @@ def web_search(query: str) -> str:
     return "\n".join(found) or "No results found."
 
 
+def _times(html):
+    """Event dates and opening hours a page gives to search engines, as short lines."""
+    lines = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for x in node:
+                walk(x)
+        elif isinstance(node, dict):
+            if node.get("startDate") and node.get("name"):
+                place = node.get("location")
+                place = place[0] if isinstance(place, list) and place else place
+                place = place.get("name") if isinstance(place, dict) else place
+                lines.append(_text(f"{node['name']}: {str(node['startDate'])[:16].replace('T', ' ')}" + (f", {place}" if isinstance(place, str) else "")))
+            for h in node.get("openingHoursSpecification") or [] if isinstance(node.get("openingHoursSpecification"), list) else []:
+                if isinstance(h, dict) and h.get("opens"):
+                    day = h.get("dayOfWeek") or h.get("validFrom") or ""
+                    day = ", ".join(str(d).split("/")[-1] for d in (day if isinstance(day, list) else [day]))
+                    lines.append(f"Open {day} {h['opens']} to {h.get('closes', '')}")
+            for x in node.values():
+                walk(x)
+
+    for data in re.findall(r"<script[^>]*ld\+json[^>]*>(.*?)</script>", html, re.I | re.S):
+        try:
+            walk(json.loads(data, strict=False))
+        except (ValueError, RecursionError):
+            continue
+    return list(dict.fromkeys(lines))
+
+
 def page(url):
     """A web page's words and what a reference needs: title, author, date, site and address."""
     import ipaddress
@@ -296,7 +326,7 @@ def page(url):
         r'"author"\s*:\s*[\[{][^\]}]*?"name"\s*:\s*"((?:[^"\\]|\\.)+)"', r'"author"\s*:\s*"((?:[^"\\]|\\.)+)"')
     date = (meta("article:published_time", "citation_publication_date", "citation_date", "date", "pubdate")
             or article(r'"datePublished"\s*:\s*"([^"]+)"')).replace("/", "-")
-    return {"title": title, "author": author, "url": url, "plain": plain, "text": _text(html), "date": date,
+    return {"title": title, "author": author, "url": url, "plain": plain, "times": _times(html), "text": _text(html), "date": date,
             "site": meta("og:site_name") or parts.hostname.removeprefix("www.")}
 
 
@@ -323,6 +353,120 @@ def get_news(topic: str = "") -> str:
     if re.search(r"\bstocks?\b|\bmarkets?\b", ASKED, re.I) and not re.search(r"stock|market", topic, re.I):
         topic = f"{topic} stock market".strip()
     return _news_lines(headlines(NEWS.sub("", topic).strip())[:8]) or f"No news about {topic} this week."
+
+
+# league: (its words in a question, its address at ESPN). Team names lead to the league most people mean by them.
+LEAGUES = {
+    "College football": (r"college football|ncaa football|\bcfp\b|bowl games?", "football/college-football"),
+    "College basketball": (r"college basketball|ncaa basketball|march madness", "basketball/mens-college-basketball"),
+    "WNBA": (r"\bwnba\b", "basketball/wnba"),
+    "NFL": (r"\bnfl\b|super bowl|\b(49ers|bears|bengals|bills|broncos|browns|buccaneers|cardinals|chargers|chiefs|colts|commanders|"
+            r"cowboys|dolphins|eagles|falcons|giants|jaguars|jets|lions|packers|panthers|patriots|raiders|rams|ravens|saints|"
+            r"seahawks|steelers|texans|titans|vikings)\b", "football/nfl"),
+    "NBA": (r"\bnba\b|\b(76ers|bucks|bulls|cavaliers|celtics|clippers|grizzlies|hawks|heat|hornets|jazz|kings|knicks|lakers|magic|"
+            r"mavericks|nets|nuggets|pacers|pelicans|pistons|raptors|rockets|spurs|suns|thunder|timberwolves|trail blazers|warriors|"
+            r"wizards)\b", "basketball/nba"),
+    "MLB": (r"\bmlb\b|world series|major league baseball", "baseball/mlb"),
+    "NHL": (r"\bnhl\b|stanley cup", "hockey/nhl"),
+    "Premier League": (r"premier league|\bepl\b", "soccer/eng.1"),
+    "Champions League": (r"champions league", "soccer/uefa.champions"),
+    "MLS": (r"\bmls\b", "soccer/usa.1"),
+}
+WHEN = re.compile(r"\b(schedules?|scores?|tonight|today|tomorrow|yesterday|last night|week(end)?|next|playing|what time|right now|live|"
+                  r"when('?s| is| are| do| does)|who('?s| is) playing|(mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.I)
+
+
+# anything that happens at a time: shows, concerts, opening hours, releases, deadlines, holidays
+TIMETABLE = r"schedules?|timetables?|line-?ups?|show ?times?|(opening|business|store|holiday) hours|events?|concerts?|release dates?|on tv"
+TIMELY = re.compile(rf"\b({TIMETABLE}|what time|tonight|tomorrow|(this|next) (week|weekend|month)|premieres?|deadlines?|"
+                    r"(is|are|be) .*\b(open|closed)\b|when('?s| is| are| do| does| will)\b.*\b(next|open|close|start|begin|end|air|"
+                    r"com(e|es|ing)|releas\w+|premiere|play|due|sale|season|this|20\d\d))\b", re.I)
+
+
+def dated(question):
+    """The question as a search: "this weekend" becomes real dates, and "near me" the user's city."""
+    from datetime import date
+    if days := days_meant(question, date.today()):
+        question += " " + " ".join(f"{d:%B} {d.day}" for d in days) + f" {days[-1].year}"
+    if city := SETTINGS.get("city"):
+        question = re.sub(r"\b(near me|nearby|around here|in town)\b", f"in {city}", question, flags=re.I)
+    return question
+
+
+def league(question):
+    """The league a question about games now or soon is about, or None. History ("who won in 1998") is for a web search."""
+    this = time.localtime().tm_year
+    if not WHEN.search(question) or any(int(y) not in (this, this + 1) for y in re.findall(r"\b(?:19|20)\d\d\b", question)):
+        return None
+    return next((name for name, (words, _) in LEAGUES.items() if re.search(words, question, re.I)), None)
+
+
+def days_meant(question, today):
+    """The days a question is about; empty means the league's current week or day."""
+    from datetime import timedelta
+    q = question.lower()
+    for words, days in (("yesterday|last night", [-1]), ("tomorrow", [1]), ("today|tonight|right now", [0])):
+        if re.search(rf"\b({words})\b", q):
+            return [today + timedelta(d) for d in days]
+    if re.search(r"\blast weekend\b", q):
+        return [today - timedelta(today.weekday() + 2 - i) for i in (0, 1)]
+    if re.search(r"\bweekend\b", q):
+        saturday = today + timedelta(5 - today.weekday())
+        return [d for d in (saturday, saturday + timedelta(1)) if d >= today]
+    for n, name in enumerate(("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")):
+        if name in q:
+            return [today + timedelta((n - today.weekday()) % 7)]
+    return []
+
+
+def get_games(question: str) -> str:
+    """Get real game schedules, start times, TV channels and scores: NFL, NBA, WNBA, MLB, NHL, college football and
+    basketball, Premier League, Champions League and MLS.
+
+    Args:
+        question: The league or team and the day, such as "NFL this weekend" or "Bulls tomorrow".
+    """
+    from datetime import datetime
+    name = next((n for n, (words, _) in LEAGUES.items() if re.search(words, question, re.I)), None)
+    if not name:
+        return "Name a league: " + ", ".join(LEAGUES) + "."
+    now = datetime.now().astimezone()
+    days = days_meant(question, now.date())
+    if name == "NFL" and "weekend" in question.lower() and "last" not in question.lower():
+        days = []  # an NFL weekend runs from Thursday to Monday: the whole week
+    # shortcut: ESPN's free, unofficial feed; switch to a paid sports service if it stops answering
+    address = f"https://site.api.espn.com/apis/site/v2/sports/{LEAGUES[name][1]}/scoreboard"
+    answers = [json.loads(web(address + (f"?dates={d:%Y%m%d}" if d else ""))) for d in days or [None]]
+    info = (answers[0].get("leagues") or [{}])[0]
+    kind = ((info.get("season") or {}).get("type") or {}).get("name", "")
+    week = (answers[0].get("week") or {}).get("number") if name == "NFL" else None
+    lines, games = [f"{name}, {kind}" + (f", Week {week}" if week else "") + "."], []
+    later = [f"{e['label']} {e['detail']}" for part in info.get("calendar") or [] if isinstance(part, dict) and part.get("label") == "Postseason"
+             for e in part.get("entries") or [] if e.get("endDate", "") > now.strftime("%Y-%m-%d")]
+    if later and kind != "Postseason":
+        lines.append("The playoffs have NOT started, so there are no playoff games yet. Playoff dates: " + "; ".join(later) + ".")
+    for event in {e["id"]: e for a in answers for e in a.get("events") or []}.values():
+        match, status = event["competitions"][0], event["status"]["type"]
+        start = datetime.fromisoformat(event["date"].replace("Z", "+00:00")).astimezone()
+        unset = "TBD" in status.get("shortDetail", "")
+        when = f"{start:%A, %B} {start.day}" + ("" if unset else f", {start:%I:%M %p}".replace(", 0", ", "))
+        tv = ", ".join(n for b in match.get("broadcasts") or [] for n in b.get("names") or [])
+        if status["state"] != "pre":  # started or over: the score, home team last as in the name
+            sides = sorted(match["competitors"], key=lambda c: c["homeAway"] == "home")
+            when += ": " + ", ".join(f"{c['team']['displayName']} {c.get('score', '')}" for c in sides) + f" ({status.get('shortDetail', '')})"
+        games.append((start, event["name"], f"- {event['name']}: {when}" + (f" on {tv}" if tv and status["state"] == "pre" else "")))
+    games.sort(key=lambda g: g[0])
+    team = re.search(LEAGUES[name][0], question, re.I)[0].lower()
+    if mine := [g for g in games if team in g[1].lower()]:
+        games = mine
+    elif len(games) > 16:
+        games = [g for g in games if (now - g[0]).total_seconds() < 86400][:16]
+    lines += [g[2] for g in games] or ["No games then."]
+    return "\n".join(lines) + f"\n(Times are this computer's own. Source: ESPN, https://www.espn.com/{ESPN_PAGES.get(name, name.lower())}/scoreboard)"
+
+
+ESPN_PAGES = {"College football": "college-football", "College basketball": "mens-college-basketball",
+              **dict.fromkeys(("Premier League", "Champions League", "MLS"), "soccer")}
 
 
 APP = False  # True when the Gizmo app runs us: it sends typed messages and shows streamed replies
@@ -955,6 +1099,8 @@ def allowed(tid, name):
 
 TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbrella|jacket|degrees", ["get_weather"]),
           (r"\b(search|look up|google|internet|online|web|website|latest|current|happening|who (is|won)|news)\b", ["web_search"]),
+          ("|".join(words for words, _ in LEAGUES.values()), ["get_games", "web_search"]),
+          (TIMELY.pattern, ["web_search", "read_webpage"]),
           (r"\b(news|headlines?|latest|newest|breaking|happening|recent(ly)?|this week)\b", ["get_news"]),
           (r"https?://|www\.|\b\w+\.(com|org|net|gov|edu|io)\b|\b(page|article|link)\b", ["web_search", "read_webpage"]),
           (r"stock|market|\bdow\b|nasdaq|s&p|shares|ticker|russell|invest", ["get_stocks", "get_news"]),
@@ -1016,13 +1162,13 @@ def tools_for(text):
     return [f for f in TOOLS if f.__name__ in names] + mcp
 
 
-TOOLS = ([get_weather, get_stocks, get_news, web_search, read_webpage, search_knowledge, use_skill,
+TOOLS = ([get_weather, get_stocks, get_news, get_games, web_search, read_webpage, search_knowledge, use_skill,
           list_files, read_file, edit_file, write_file, make_file, make_dashboard, show_file, edit_picture, run_command,
           learn_lesson, save_skill]
          + ([drive] if SETTINGS.get("car") else []))
 
 
-WEB_TOOLS = ("get_weather", "get_stocks", "get_news", "web_search", "read_webpage")
+WEB_TOOLS = ("get_weather", "get_stocks", "get_news", "get_games", "web_search", "read_webpage")
 
 
 def run(name, args):
