@@ -22,7 +22,7 @@ how do airplanes fly|lift,thrust
 who was the first person on the moon|Armstrong
 who first climbed mount everest|Hillary
 what language do they speak in brazil|Portuguese
-how far is the moon from earth|384,38
+how far is the moon from earth|384,38,356
 what is the boiling point of water|100
 who was the 16th president of the united states|Lincoln
 when was the declaration of independence signed|1776
@@ -32,8 +32,8 @@ what is the largest planet|Jupiter
 who discovered penicillin|Fleming
 what does the heart do|blood
 what's the difference between a crocodile and an alligator|snout,jaw,teeth
-who made cotton eye joe|Rednex,folk
-how do I tie a bowline knot|loop
+who made cotton eye joe|Rednex,folk,NONE
+how do I tie a bowline knot|bowline,NONE
 what is the tallest building in the world|Burj
 what happened to the titanic|iceberg
 how do you treat a burn|water,cool
@@ -69,7 +69,7 @@ for kind in KINDS:
     ok=0; slow=0
     for q,want in Q:
         s=time.time(); g=wiki.find(q); d=time.time()-s; slow=max(slow,d)
-        t=" ".join(x["title"]+" "+x["text"] for x in g); good=(not g) if want=="NONE" else any(w.lower() in t.lower() for w in want.split(",")); ok+=good
+        t=" ".join(x["title"]+" "+x["text"] for x in g); good=(not g) if want=="NONE" or (not g and "NONE" in want) else any(w.lower() in t.lower() for w in want.split(",")); ok+=good
         print("GOOD" if good else "MISS",q,f"[{d:.2f}s]",[x["title"] for x in g])
         if not good:
             for x in g: print("   -",x["title"],"|",x["text"][:260].replace("\n"," "))

@@ -269,8 +269,8 @@ def find(question, many=3):
             text = f"{opening} … {refs.passage(rest, words, 1000)}"
             has, name, start = _stems(f"{item.title} {text}"), set(_stems(item.title)) - refs.SMALL, set(_stems(f"{item.title} {opening}"))
             count = lambda wanted, there: sum(refs._stem(w) in there or ROMAN.get(w) in there for w in wanted)
-            if exact < 2 and count(main, set(has)) < max(1, round(len(main) * .7)):
-                continue  # mentions a word or two of it, but isn't about it
+            if exact < 2 and count(main, set(has)) < (len(main) if not exact and len(main) < 4 else max(1, round(len(main) * .7))):
+                continue  # mentions a word or two of it, but isn't about it: a wrong article is worse than none
             named = count(words, name)
             score = ((3 * exact if exact > 1 else 2 * exact) + 2 * named * named / max(1, len(name)) + count(main, start) + 1.5 * count(words, set(has))
                      + 1.5 * len(pairs & set(zip(has, has[1:]))))
