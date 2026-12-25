@@ -15,3 +15,6 @@ jobs:
       - run: npm install && npx playwright install --with-deps chromium
         working-directory: tests
       - run: python tests/run_tests.py
+      - name: Ask the real services (a failure here is only a warning)
+        run: python tests/live_check.py
+        continue-on-error: true

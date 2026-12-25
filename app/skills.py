@@ -139,14 +139,103 @@ NOT_SOURCES = re.compile(r"(^|\.)(wikipedia|wikimedia|wiktionary|wikiquote|wikib
                          r"infogalactic|everybodywiki|wikizero|kiddle|fandom)\.\w+$", re.I)
 
 
+NEWS = re.compile(r"\b(news|headlines?|latest|newest|breaking|recent(ly)?|today|this (week|month)|happening)\b", re.I)
+ASKED = ""  # what the user asked, so a search can be checked against it
+
+
+def current(query):
+    """A search for something current, without an old year the model made up: it was trained years ago and thinks it still is."""
+    if not (NEWS.search(query) or re.search(rf"{NEWS.pattern}|\b(current(ly)?|right now)\b", ASKED, re.I)):
+        return query
+    months = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
+    clean = re.sub(rf"\b(?:(?:{months})[a-z]*\.?\s+(?:\d{{1,2}},?\s+)?)?(20\d\d)\b",
+                   lambda m: "" if int(m[1]) < time.localtime().tm_year and m[1] not in ASKED else m[0], query, flags=re.I)
+    return " ".join(clean.split()) or query
+
+
+def feed(url):
+    """The entries of a news or search feed: {title, text, link, site, when}."""
+    from email.utils import parsedate_to_datetime
+    from xml.etree import ElementTree
+    found = []
+    for item in ElementTree.fromstring(web(url)).iter("item"):
+        got = {child.tag.split("}")[-1].lower(): child.text or "" for child in item}
+        link = got.get("link", "").strip()
+        if "bing.com/news/apiclick" in link:  # Bing's wrapper around the real address
+            link = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("url", [link])[0]
+        try:
+            when = parsedate_to_datetime(got.get("pubdate", "")).astimezone()
+        except ValueError:
+            when = None
+        site = got.get("source", "").strip()
+        title = _text(got.get("title", "")).removesuffix(f" - {site}")  # Google adds the site to each title
+        host = urllib.parse.urlparse(link).hostname or ""
+        if title and link.startswith("http") and not NOT_SOURCES.search(host):
+            found.append({"title": title, "text": _text(got.get("description", "")), "link": link, "when": when,
+                          "site": site.removesuffix(" on MSN") or host.removeprefix("www.")})
+    return found
+
+
+_resting = {}  # {engine: when to try it again}: one that asks "are you a robot?" is left alone for a while
+
+
+def first_that_answers(engines):
+    """The results of the first (name, search) that has any. An error only when none could be reached."""
+    problems = []
+    for name, search in engines:
+        if _resting.get(name, 0) > time.time():
+            problems.append(f"{name} is not answering")
+            continue
+        try:
+            if found := search():
+                return found
+        except Exception as error:
+            print(f"Search: {name}: {error}")
+            problems.append(f"{name}: {error}")
+            if isinstance(error, (PermissionError, urllib.error.HTTPError)):  # it refused, unlike being offline
+                _resting[name] = time.time() + 600
+    if len(problems) == len(engines):
+        _resting.clear()
+        raise OSError("no search service could be reached (" + "; ".join(problems) + ")")
+    return []
+
+
+def _duckduckgo(query):
+    html = web("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode(
+        {"q": query, **({"df": "m"} if NEWS.search(query) else {})})).decode("utf-8", "replace")  # df=m: the past month
+    if "anomaly" in html and "result__a" not in html:
+        raise PermissionError("it asked whether Gizmo is a robot")
+    found = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', html, re.S)
+    return [(_text(title), _text(snippet), urllib.parse.unquote(re.search(r"uddg=([^&]+)", link)[1]) if "uddg=" in link else link)
+            for link, title, snippet in found if "duckduckgo.com/y.js" not in link]  # y.js links are ads
+
+
 def search_results(query):
     """[(title, snippet, link)] for a web search, without Wikipedia."""
-    # shortcut: DuckDuckGo's plain HTML page, no key needed; switch to a search API if it starts refusing
-    html = web("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})).decode("utf-8", "replace")
-    found = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', html, re.S)
-    results = [(_text(title), _text(snippet), urllib.parse.unquote(re.search(r"uddg=([^&]+)", link)[1]) if "uddg=" in link else link)
-               for link, title, snippet in found if "duckduckgo.com/y.js" not in link]  # y.js links are ads
+    # shortcut: free, no key needed; switch to a paid search API if both start refusing
+    results = first_that_answers([
+        ("DuckDuckGo", lambda: _duckduckgo(query)),
+        ("Bing", lambda: [(r["title"], r["text"], r["link"]) for r in feed(
+            "https://www.bing.com/search?" + urllib.parse.urlencode({"q": query, "format": "rss"}))])])
     return [r for r in results if not NOT_SOURCES.search(urllib.parse.urlparse(r[2]).hostname or "")][:8]
+
+
+def headlines(topic):
+    """News from the past week about a topic; empty means the top stories."""
+    bing = "https://www.bing.com/news/search?" + urllib.parse.urlencode({"q": topic, "format": "rss"})
+    google = "https://news.google.com/rss" + ("/search" if topic else "") + "?" + urllib.parse.urlencode(
+        {**({"q": f"{topic} when:7d"} if topic else {}), "hl": "en-US", "gl": "US", "ceid": "US:en"})
+    engines = [("Bing News", lambda: feed(bing + "&qft=interval%3d%228%22")), ("Google News", lambda: feed(google))]
+    return first_that_answers(engines if topic else engines[1:])
+
+
+def _news_lines(found):
+    lines = []
+    for r in found:
+        date = f"{r['when']:%Y, %B} {r['when'].day}" if r["when"] else "n.d."
+        about = f"\n   {r['text'][:220]}" if r["text"] and not r["text"].startswith(r["title"][:40]) else ""
+        lines.append(f"- {r['title']} ({r['site']}){about}\n   Reference: {r['title'].rstrip('.')}. ({date}). {r['site']}. {r['link']}")
+    return "\n".join(lines)
 
 
 def web_search(query: str) -> str:
@@ -155,7 +244,13 @@ def web_search(query: str) -> str:
     Args:
         query: What to search for, in a few words.
     """
-    return "\n".join(f"{title}: {snippet} ({link})" for title, snippet, link in search_results(query)[:5]) or "No results found."
+    found = [f"- {title}: {snippet} ({link})" for title, snippet, link in search_results(query)[:5]]
+    if NEWS.search(query):  # search pages for "latest news" are mostly front pages; the stories are in the news feeds
+        try:
+            found.append("From the news this week:\n" + _news_lines(headlines(NEWS.sub("", query).strip())[:5]))
+        except OSError as error:
+            print("News:", error)
+    return "\n".join(found) or "No results found."
 
 
 def page(url):
@@ -218,11 +313,16 @@ def read_webpage(url: str) -> str:
     return p["plain"] + about + "\n\n" + (p["text"][:6000] or "The page had no readable text.")
 
 
-def get_stock_news() -> str:
-    """Get the latest stock market news headlines."""
-    from xml.etree import ElementTree
-    items = ElementTree.fromstring(web("https://finance.yahoo.com/news/rssindex")).iter("item")
-    return " | ".join(item.findtext("title", "").strip() for _, item in zip(range(5), items)) or "No news found."
+def get_news(topic: str = "") -> str:
+    """Get this week's news headlines about any topic, with dates, sources and links.
+
+    Args:
+        topic: What the news should be about, in a few words, such as "AI and tech stocks" or "Indiana weather".
+            Empty means the top stories.
+    """
+    if re.search(r"\bstocks?\b|\bmarkets?\b", ASKED, re.I) and not re.search(r"stock|market", topic, re.I):
+        topic = f"{topic} stock market".strip()
+    return _news_lines(headlines(NEWS.sub("", topic).strip())[:8]) or f"No news about {topic} this week."
 
 
 APP = False  # True when the Gizmo app runs us: it sends typed messages and shows streamed replies
@@ -855,9 +955,9 @@ def allowed(tid, name):
 
 TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbrella|jacket|degrees", ["get_weather"]),
           (r"\b(search|look up|google|internet|online|web|website|latest|current|happening|who (is|won)|news)\b", ["web_search"]),
+          (r"\b(news|headlines?|latest|newest|breaking|happening|recent(ly)?|this week)\b", ["get_news"]),
           (r"https?://|www\.|\b\w+\.(com|org|net|gov|edu|io)\b|\b(page|article|link)\b", ["web_search", "read_webpage"]),
-          (r"stock|market|\bdow\b|nasdaq|s&p|shares|ticker|russell|invest", ["get_stocks", "get_stock_news"]),
-          (r"\bnews\b", ["get_stock_news"]),
+          (r"stock|market|\bdow\b|nasdaq|s&p|shares|ticker|russell|invest", ["get_stocks", "get_news"]),
           (r"\b(files?|notes?|documents?|pdfs?|pictures?|photos?|receipts?|look up|find)\b", ["search_knowledge"]),
           (r"\b(build|code|coding|program|script|apps?|website|html|css|python|javascript|project|folders?|workspace|"
            r"write|create|make|run|command|terminal|install|compile|debug|fix|edit|files?)\b",
@@ -876,6 +976,8 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
 def tools_for(text):
     """Only the tools a message is about: a small model given every tool calls them at random."""
     import mcp_host
+    global ASKED
+    ASKED = text
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
         names |= {"list_files", "read_file", "edit_file", "write_file", "run_command", "make_file", "show_file"}
@@ -914,16 +1016,20 @@ def tools_for(text):
     return [f for f in TOOLS if f.__name__ in names] + mcp
 
 
-TOOLS = ([get_weather, get_stocks, get_stock_news, web_search, read_webpage, search_knowledge, use_skill,
+TOOLS = ([get_weather, get_stocks, get_news, web_search, read_webpage, search_knowledge, use_skill,
           list_files, read_file, edit_file, write_file, make_file, make_dashboard, show_file, edit_picture, run_command,
           learn_lesson, save_skill]
          + ([drive] if SETTINGS.get("car") else []))
+
+
+WEB_TOOLS = ("get_weather", "get_stocks", "get_news", "web_search", "read_webpage")
 
 
 def run(name, args):
     """Run a tool the model asked for, asking the user first when it changes things. Shown in the app as it goes."""
     import mcp_host
     tid = next(_ids)
+    args = {k: current(v) if k in ("query", "topic") and name != "learn_lesson" and isinstance(v, str) else v for k, v in args.items()}
     _event(id=tid, name=name, args=args, state="run")
     if (name in ASK or name in mcp_host.TOOLS) and not allowed(tid, name):
         _event(id=tid, state="denied")
@@ -933,9 +1039,11 @@ def run(name, args):
     except Exception as error:  # the model hears the failure instead of Gizmo crashing
         print(name, "failed:", error)
         _event(id=tid, state="failed", text=str(error)[:300])
+        if isinstance(error, OSError) and (name in WEB_TOOLS or name in mcp_host.TOOLS):  # the site's trouble, not a lesson
+            return f"{name} failed: {error}. This is probably temporary: try another tool now. Don't save a lesson about it."
         return f"{name} failed: {error}. If you find out how to avoid this, save it with learn_lesson."
     _event(id=tid, state="done", text=str(result)[:300])
-    if name in ("web_search", "read_webpage") or name.startswith(("apify__", "firecrawl__")):
+    if name in ("web_search", "read_webpage", "get_news") or name.startswith(("apify__", "firecrawl__")):
         result = f"{result}\n\n{CITE.format(today=time.strftime('%B %d, %Y').replace(' 0', ' '))}"
     return result
 

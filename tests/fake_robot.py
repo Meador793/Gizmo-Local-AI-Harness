@@ -64,7 +64,6 @@ fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked')
         print("You:", msg["typed"], flush=True)
         if msg.get("files"):
             print("Files:", json.dumps(msg["files"]), flush=True)
-        print("@@step " + json.dumps({"load": 0, "wait": 0.3, "words": 10}), flush=True)
         time.sleep(0.3)
         for t in ["Hi ", "there! ", "I'm Gizmo."]:
             time.sleep(0.15); print("@@tok " + json.dumps(t), flush=True)

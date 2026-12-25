@@ -25,6 +25,12 @@ INDEX_LINES, INDEX_BYTES = 200, 25_000
 LINE = re.compile(r"^- (.*?)(?:\s*<!-- seen (\d+), helped (\d+), harmed (\d+) -->)?\s*$")
 
 
+# "Don't use get_news, it returns a 404": a site was down once. Kept, it would turn off a tool that works again.
+OUTAGE = re.compile(r"(?=.*\b(don'?t|do not|never|avoid|stop|instead of|rather than)\b)"
+                    r"(?=.*\b(get_stock_news|get_news|get_stocks|get_weather|web_search|read_webpage|firecrawl\w*|apify\w*)\b)"
+                    r".*\b([45]\d\d|errors?|fail\w*|not found|no results|unavailable|timed? ?out|broken|not working|doesn'?t work)\b", re.I)
+
+
 def _slug(text):
     return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:40] or "general"
 
@@ -49,7 +55,7 @@ def load():
 
 def _parse(line):
     m = LINE.match(line.strip())
-    if not m or not m[1].strip():
+    if not m or not m[1].strip() or OUTAGE.match(m[1]):
         return None
     return {"text": m[1].strip(), "seen": int(m[2] or 1), "helped": int(m[3] or 0), "harmed": int(m[4] or 0)}
 
@@ -89,6 +95,8 @@ def learn(text, topic="general"):
     text = " ".join(str(text).split())[:300]
     if not text:
         return "There was no lesson to save."
+    if OUTAGE.match(text):
+        return "Not saved: a site or service that fails today may work tomorrow. Try another tool instead."
     found = load()
     for t, items in found.items():
         for x in items:

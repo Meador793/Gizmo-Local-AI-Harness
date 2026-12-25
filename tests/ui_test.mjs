@@ -10,8 +10,6 @@ await p.goto(`http://127.0.0.1:${port}/?t=${token}`);
 await p.waitForSelector('#model option[value="qwen3.5:4b"]', {state: 'attached'});
 if (await p.inputValue('#model') !== 'qwen3.5:4b') throw Error('quick model by default');
 try { await p.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Ready'), null, {timeout: 30000}); } catch (e) { console.log('STATUS WAS:', await p.textContent('#status'), '| LOG:', (await p.textContent('#log')).slice(-600)); throw e; }
-// every reply has a progress bar: it only goes up, stays under 100% until the reply is done, then leaves
-await p.evaluate(() => { window.pcts = []; window.says = []; setInterval(() => { const b = document.querySelector('.reply'); if (b) { pcts.push(+b.getAttribute('aria-valuenow')); says.push(b.textContent); } }, 20); });
 if (await p.inputValue('#scene') !== 'milky-way') throw Error('default background: ' + await p.inputValue('#scene'));
 // typing and a streamed reply
 await p.fill('#msg', 'hello'); await p.press('#msg', 'Enter');
@@ -244,16 +242,6 @@ const scale = await alone.locator('.charts svg[height]').evaluateAll(s => s.map(
 if (scale.some(x => Math.abs(x - 1) > .05)) throw Error('charts drawn at the wrong size: ' + scale);
 if (process.env.GIZMO_TEST_SHOT) await alone.screenshot({path: process.env.GIZMO_TEST_SHOT + '7.png', fullPage: true});
 await alone.close();
-await p.evaluate(() => { pcts.length = says.length = 0; });
-await p.fill('#msg', 'how far along'); await p.press('#msg', 'Enter');
-await p.waitForSelector('.reply');
-if (process.env.GIZMO_TEST_SHOT) { await p.waitForTimeout(450); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + '5.png'}); }
-await p.waitForFunction(() => pcts.length > 5 && !document.querySelector('.reply'));
-const pcts = await p.evaluate(() => pcts), early = pcts.filter(x => x < 100);
-if (pcts.some((x, i) => i && x < pcts[i - 1])) throw Error('progress went back: ' + pcts);
-const typing = await p.evaluate(() => says.find(s => s.includes('Writing')));  // the bar is about the typing, so it starts low
-if (+typing.match(/\d+/)[0] > 35) throw Error('typing started late on the bar: ' + typing);
-if (new Set(early).size < 4 || pcts[pcts.length - 1] !== 100) throw Error('progress did not move: ' + pcts);
 // Ctrl+V a screenshot into the message box: it's saved and attached to the conversation
 await p.evaluate(() => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0));

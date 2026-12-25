@@ -69,8 +69,7 @@ class Speed(unittest.TestCase):
         start, end = SCRIPT.index("turns = ["), SCRIPT.index("def typed(")
         script = SCRIPT[:start] + 'turns = [("fix the typo in the report file", ["note.txt"]), ("show me a chart", []), ("hello there", [])]\n' + SCRIPT[end:]
         done = subprocess.run([sys.executable, "-c", script], cwd=APP, capture_output=True, text=True, timeout=60)
-        for f in ("memory.json", "pace.json"):
-            (APP / f).unlink(missing_ok=True)
+        (APP / "memory.json").unlink(missing_ok=True)
         part = lambda name: json.loads(next(x for x in done.stdout.splitlines() if x.startswith(name + " "))[len(name) + 1:])
         self.assertEqual({s for s, _ in part("SIZES")}, {32768}, done.stdout[-2000:] + done.stderr)
         tools = [k[0] for k in part("KIT")]
@@ -207,6 +206,55 @@ class Tools(unittest.TestCase):
             self.assertIn("APA style", skills.run("web_search", {"query": "x"}))
         finally:
             skills.TOOLS[i] = real
+
+    def test_news_and_search_use_another_service_when_one_refuses(self):
+        """From a real miss: a dead news address, a robot check read as "No results found", and a search for 2024 in 2026."""
+        item = ("<item><title>{}</title><link>{}</link><description>Chips &amp; more.</description>"
+                "<pubDate>Thu, 24 Dec 2026 12:00:00 GMT</pubDate>{}</item>")
+        rss = lambda *items: ('<rss xmlns:News="https://x.example"><channel>' + "".join(items) + "</channel></rss>").encode()
+        asked, down = [], set()
+
+        def web(url):
+            asked.append(url)
+            if any(d in url for d in down):
+                raise OSError("offline")
+            if "duckduckgo" in url:
+                return b'<form id="challenge-form" action="//duckduckgo.com/anomaly.js">'
+            if "bing.com/news" in url:
+                return rss(item.format("AI stocks jump", "http://www.bing.com/news/apiclick.aspx?ref=x&amp;url=https%3a%2f%2fwww.msn.com%2fa",
+                                       "<News:Source>Reuters on MSN</News:Source>"))
+            if "news.google" in url:
+                return rss(item.format("Top story - AP News", "https://news.google.com/rss/articles/x", "<source>AP News</source>"))
+            return rss(item.format("Wiki", "https://en.wikipedia.org/wiki/AI", ""), item.format("AI page", "https://nist.gov/ai", ""))
+
+        real, skills.web = skills.web, web
+        skills._resting.clear()
+        try:
+            kit = {f.__name__ for f in skills.tools_for("what is the latest stock new about tech and ai?")}
+            self.assertTrue({"get_news", "get_stocks", "web_search"} <= kit)
+            news = skills.run("get_news", {"topic": "tech AI January 2024"})
+            self.assertIn("AI stocks jump. (2026, December 24). Reuters. https://www.msn.com/a", news)
+            self.assertIn("APA style", news)
+            self.assertIn("q=tech+AI+stock+market&", asked[-1])  # no made-up year, and about stocks, as asked
+            found = skills.run("web_search", {"query": "latest AI news 2024"})
+            self.assertIn("https://nist.gov/ai", found)
+            self.assertIn("AI stocks jump", found)
+            self.assertNotIn("wikipedia.org", found)
+            asked.clear()
+            skills.search_results("ai")
+            self.assertFalse([u for u in asked if "duckduckgo" in u])  # it refused a moment ago: left alone
+            skills.tools_for("what was the latest iPhone news in 2024?")
+            self.assertEqual(skills.current("latest iPhone 2024"), "latest iPhone 2024")  # the user's own year stays
+            skills.tools_for("who won the 1998 world cup")
+            self.assertEqual(skills.current("world cup 2010 winner"), "world cup 2010 winner")
+            self.assertIn("Top story. (2026", skills.get_news())
+            down |= {"bing", "duckduckgo", "google"}
+            self.assertIn("another tool now", skills.run("web_search", {"query": "ai"}))  # said plainly, never "No results"
+            down.clear()
+            self.assertIn("nist.gov", skills.web_search("ai"))  # back online: works at once
+        finally:
+            skills.web = real
+            skills._resting.clear()
 
     def test_internet_traffic_is_encrypted_strictly(self):
         self.assertGreaterEqual(skills.TLS.minimum_version, ssl.TLSVersion.TLSv1_2)
@@ -426,6 +474,7 @@ def answer(**k):
         return N(message=N(content="", tool_calls=None))
     last = k["messages"][-1]
     seen.append(last["content"])
+    if len(seen) == 1: print("DATE", "Today is" in k["messages"][0]["content"].splitlines()[-1])
     sizes.append([k["options"]["num_ctx"], len(k["messages"][0]["content"])])
     kit.append([sorted(getattr(t, "__name__", "") for t in k.get("tools", [])), [len(m.get("images", [])) for m in k["messages"] if m["role"] == "user"]])
     if last["role"] == "user" and "fix the typo" in last["content"]:
@@ -481,11 +530,8 @@ class Conversation(unittest.TestCase):
         self.assertEqual((APP / "knowledge/note.txt").read_text(), "teh end")
         first = next(i for i, x in enumerate(lines) if x.startswith("@@file "))
         self.assertLess(first, lines.index("@@end"))  # under the answer it belongs to, before Gizmo is Ready again
-        steps = [json.loads(x[7:]) for x in lines if x.startswith("@@step ")]
-        self.assertEqual(len(steps), 6)  # one before each time the model is asked: the edit took two
-        self.assertGreater(steps[0]["load"], 0)  # not in memory yet
-        self.assertLess(steps[3]["wait"], steps[0]["wait"])  # it answered fast, so the next estimate is shorter
-        (APP / "pace.json").unlink()
+        self.assertIn("DATE True", lines)  # the model is told today's date
+        self.assertNotIn("@@step", done.stdout)
         seen = json.loads(next(x for x in lines if x.startswith("SEEN "))[5:])
         sizes = json.loads(next(x for x in lines if x.startswith("SIZES "))[6:])
         self.assertEqual({s for s, _ in sizes}, {16384})  # small talk doesn't set aside room for a whole book
@@ -507,7 +553,6 @@ class Conversation(unittest.TestCase):
         script = script[:start] + 'turns = [("where is this", ["beach.png"]), ("go for it", []), ("hello there", [])]\n' + script[end:]
         done = subprocess.run([sys.executable, "-c", script], cwd=APP, capture_output=True, text=True, timeout=60)
         (APP / "memory.json").unlink(missing_ok=True)
-        (APP / "pace.json").unlink(missing_ok=True)
         part = lambda name: json.loads(next(x for x in done.stdout.splitlines() if x.startswith(name + " "))[len(name) + 1:])
         seen, kit = part("SEEN"), part("KIT")
         self.assertEqual(len(kit), 3, done.stdout + done.stderr)
@@ -574,6 +619,12 @@ class Lessons(unittest.TestCase):
             lessons.learn(f"Filler lesson {i} about topic {i % 7}", f"t{i % 7}")
         kept = [x for t, v in lessons.load().items() if t != lessons.RULES for x in v]
         self.assertEqual(len(kept), lessons.MAX_LESSONS)
+
+    def test_an_outage_is_not_a_lesson(self):
+        bad = "Don't use 'get_stock_news' as it returns a 404 error."
+        self.assertIn("Not saved", lessons.learn(bad, "stock news retrieval"))
+        self.assertIsNone(lessons._parse(f"- {bad} <!-- seen 1, helped 0, harmed 0 -->"))  # one saved earlier goes too
+        self.assertIn("Learned", lessons.learn("Use get_news with a topic, never without one", "news"))
 
     def test_any_task_lessons_go_with_every_task(self):
         """Harness²'s two scopes: lessons for every task, and lessons for one kind of task."""

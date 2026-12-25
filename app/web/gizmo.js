@@ -113,44 +113,6 @@ function csvRows(text) {
   end();
   return rows.filter(r => r.some(x => x.trim()));
 }
-// ---------- how far along the reply is ----------
-// An estimate: Ollama doesn't say how long a reply will be, so this goes by how long this model took before (Pace in
-// robot.py). It never goes back, slows down near the end instead of stopping, and reaches 100% only when Gizmo is done.
-const replyBar = el('div', 'reply'), replyFill = el('i'), saying = el('span');
-replyBar.append(el('div', 'track', replyFill), saying);
-replyBar.setAttribute('role', 'progressbar'); replyBar.setAttribute('aria-label', "Gizmo's reply"); replyBar.setAttribute('aria-live', 'off');
-let job = null;
-const ease = x => x < .8 ? x : 1 - .2 * Math.exp(-(x - .8) / .2);  // on time up to 80%, then ever slower
-function progress() {
-  if (!job) return;
-  const now = Date.now(), {load, wait, words, from, at, first, letters, doing} = job;
-  if (!job.paused) {
-    // the bar follows the typing: everything before the first word is only its first tenth, however long it takes
-    const early = (now - at) / 1000, share = doing ? .05 : .1;
-    const part = first ? share + (1 - share) * ease(letters / 4 / words) : share * ease(early / (load + wait));
-    job.pct = Math.max(job.pct, Math.min(99, from + (99 - from) * part));
-    job.now = first ? 'Writing' : doing ? doing : early < load ? 'Loading the model' : 'Reading and thinking';
-  }
-  const pct = Math.floor(job.pct), s = Math.floor((now - job.began) / 1000);
-  replyFill.style.width = job.pct + '%';
-  replyBar.setAttribute('aria-valuenow', pct);
-  saying.textContent = `About ${pct}% · ${job.paused ? 'Waiting for your answer' : job.now} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  const chat = $('chat');
-  if (chat.lastElementChild !== replyBar) { chat.append(replyBar); chat.scrollTop = chat.scrollHeight; }  // under the newest words
-}
-function step(plan) {  // the model starts on something: the first go, or the next one after a tool
-  const old = job;
-  if (!old) job = {began: Date.now(), pct: 0, tick: setInterval(progress, 200)};
-  Object.assign(job, {doing: ''}, plan, {from: job.pct, at: Date.now(), first: false, letters: 0, paused: false});
-  replyBar.classList.remove('done'); progress();
-}
-function finished() {
-  if (!job) return;
-  clearInterval(job.tick); job = null;
-  replyFill.style.width = '100%'; saying.textContent = '100%'; replyBar.setAttribute('aria-valuenow', 100);
-  replyBar.classList.add('done');
-  setTimeout(() => { if (!job) replyBar.remove(); }, 900);
-}
 const cards = {};
 function toolCard(ev) {  // a tool Gizmo is using, under the message that asked for it
   let c = cards[ev.id];
@@ -167,7 +129,6 @@ function toolCard(ev) {  // a tool Gizmo is using, under the message that asked 
     c.append(title, args, status);
     $('chat').append(c);
   }
-  if (job) job.paused = ev.state === 'ask';
   const status = c.querySelector('.state');
   c.querySelector('.row')?.remove();
   const words = {run: 'Working…', ask: 'Gizmo wants to do this. Allow it?', done: 'Done.', denied: 'Not allowed.', failed: 'It failed.'};
@@ -413,19 +374,18 @@ function mcpStatus(list) {
 }
 function note(text) { EMPTY.hidden = true; const d = document.createElement('p'); d.className = 'note'; d.textContent = text; $('chat').append(d); }
 function line(text) {  // one line Gizmo printed
-  if (text === '@@replay') { finished(); $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; live = null; return; }
+  if (text === '@@replay') { $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; live = null; return; }
   if (text === '@@starting') {  // a new conversation: the last one was saved
-    finished(); $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; running = true; live = null;
+    $('chat').replaceChildren(EMPTY); EMPTY.hidden = false; running = true; live = null;
     say('Getting ready… you can type now.'); refresh().catch(() => {}); return;
   }
   if (text.startsWith('@@exit')) {
-    running = false; live = null; finished();
+    running = false; live = null;
     say('Gizmo stopped. Open Details and errors in Settings, then press Restart.');
     $('log').parentElement.open = true;
     note('Gizmo stopped. The reason is in Settings, under Details and errors.');
     return;
   }
-  if (text.startsWith('@@step ')) { step(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@tool ')) { toolCard(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@file ')) { live = null; fileCard(JSON.parse(text.slice(7))); return; }
   if (text.startsWith('@@mcp ')) { mcpStatus(JSON.parse(text.slice(6))); return; }
@@ -433,7 +393,6 @@ function line(text) {  // one line Gizmo printed
     live = live || bubble('bot', '');
     delete live.dataset.pending;
     const more = JSON.parse(text.slice(6));
-    if (job) { job.first = true; job.letters += more.length; }
     live.raw = (live.raw || '') + more;
     if (!live.drawing) {  // at most once per screen refresh, however fast the words come
       const b = live;
@@ -441,7 +400,7 @@ function line(text) {  // one line Gizmo printed
     }
   } else if (text === '@@end') {
     if (live?.dataset.pending !== undefined) live.remove();  // a command or a problem: nothing more is coming
-    live = null; answering = false; finished(); ready();
+    live = null; answering = false; ready();
   }
   else if (text.startsWith('Loading: ')) say('Loading ' + text.slice(9));
   else if (text.startsWith('Reading ')) say(text);  // a picture being read: it can take a moment

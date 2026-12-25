@@ -167,38 +167,6 @@ def handle(text, history, say, listen):
     return True
 
 
-class Pace:
-    """How long this model takes on this computer, learned from every reply, for the progress bar. Ollama can't say how
-    long a reply will be, so the bar is an estimate that gets better with use."""
-
-    def __init__(self, model, size, file):
-        self.model, self.file = model, file
-        try:
-            self.all = json.loads(file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            self.all = {}
-        # until it has been timed: seconds to load (about 0.5 GB a second), to the first word, with a picture; reply length
-        self.now = {"load": max(5, size / 0.5e9), "wait": 8, "picture": 40, "words": 120, "read": 0, **self.all.get(model, {})}
-
-    def learn(self, **seen):
-        for key, value in seen.items():  # recent replies count most
-            self.now[key] = round(self.now[key] * 0.6 + value * 0.4 if key in self.all.get(self.model, {}) else value, 2)
-            self.all.setdefault(self.model, {})[key] = self.now[key]
-        try:
-            self.file.write_text(json.dumps(self.all), encoding="utf-8")
-        except OSError:
-            pass  # only an estimate: never worth stopping a reply
-
-    def step(self, loading, pictures, new_text):
-        """Tell the app a new stretch of work begins: how many seconds to the first word, and how many words after it."""
-        wait = self.now["picture"] * pictures if pictures else self.now["wait"]
-        if self.now["read"]:  # a long message or tool result takes longer to read than usual
-            wait = max(wait, len(new_text) / 4 / self.now["read"])
-        if skills.APP:
-            print("@@step " + json.dumps({"load": self.now["load"] if loading else 0, "wait": wait,
-                                          "words": max(self.now["words"], 10)}), flush=True)
-
-
 def sentences(tokens):
     """Group streamed tokens into sentences so speech starts before the reply is finished."""
     buf = ""
@@ -245,13 +213,6 @@ def main():
         size = next((m.size or 0 for m in brain.list().models if m.model == MODEL), 0)
         context = fitting_context(dict(info.modelinfo or {}), size, memory_bytes())
     print(f"Context: up to {context:,} tokens, growing with the conversation (as much as {MODEL} and this computer's memory allow, up to 1,000,000)")
-    pace = Pace(MODEL, size, MEMORY.with_name("pace.json"))
-
-    def loaded():
-        try:
-            return any(m.model == MODEL for m in brain.ps().models)
-        except Exception:
-            return True  # can't tell: don't promise a wait
 
     # Thinking is off unless turned on in the app: it makes a small model much slower to answer.
     no_think = {"think": bool(skills.SETTINGS.get("think"))} if "thinking" in caps else {}
@@ -282,13 +243,9 @@ def main():
         print(f"Reading {path.name} with {eyes}…" if eyes != MODEL else f"Reading {path.name}…")
         ask = ("Write out all the text in this picture exactly, then describe what it shows in detail: what is on the "
                "screen, what is highlighted or selected, and any errors or warnings.")
-        pace.step(False, 1, "")
-        started = time.monotonic()
-        text = patient.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
+        return patient.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
                             keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
                             **(no_think if eyes == MODEL else {})).message.content
-        pace.learn(picture=time.monotonic() - started)
-        return text
 
     skills.prepare_knowledge(describe, pictures=False)  # PDFs now; pictures only when sent with a message
 
@@ -364,7 +321,10 @@ def main():
             last_tools[:] = tools
         extra = {"tools": tools} if tools else {}
         extra.update(no_think)
-        return system + (with_tools if tools else ""), extra, learned.strip()
+        today = datetime.now()  # last, so what comes before it is read only once; it changes at midnight
+        date = (f"\nToday is {today:%A, %B} {today.day}, {today.year}. What you remember from training is older, so for anything "
+                "that may have changed, use your tools and go by their dates. Don't put an earlier year in a search unless the user did.")
+        return system + (with_tools if tools else "") + date, extra, learned.strip()
 
     def warm_up():  # load the model and read the instructions now, so the first question doesn't wait on them
         prompt, extra, _ = request()
@@ -494,8 +454,6 @@ def main():
         sources, library = [], list
         if checked:
             print("Reading sources to check this against…", flush=True)
-            if skills.APP:
-                print("@@step " + json.dumps({"load": 0, "wait": refs.WAIT / 2, "words": 10, "doing": "Looking up sources"}), flush=True)
             about = asked
             if len(asked.split()) < 9 and re.search(r"\b(he|she|they|it|his|her|their)\b", re.sub(r"\bis it\b", "", asked, flags=re.I), re.I):  # "when was he born": look up who, too
                 before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
@@ -518,19 +476,15 @@ def main():
         for _ in range(steps):  # tool calls, then the answer: building something can take many steps
             calls, parts = [], []
             last = messages[-1]
-            seen = len(last.get("images", []))
-            was = size_now
             extra["options"] = room(messages, extra.get("tools", ()))
-            pace.step(size_now != was or not loaded(), seen, last["content"])  # a new size means loading again
 
             def write(out):  # runs beside the speaking, so text streams to the app while Gizmo talks
-                full, shown, first = "", "", 0
+                full, shown = "", ""
 
                 def send(visible):
-                    nonlocal shown, first
+                    nonlocal shown
                     new, shown = visible[len(shown):], visible
                     if new:
-                        first = first or time.monotonic()
                         parts.append(new)
                         if skills.APP:
                             print("@@tok " + json.dumps(new), flush=True)
@@ -544,12 +498,6 @@ def main():
                         # Some models write their thinking into the answer: keep it out, and hold back a tag still arriving.
                         send(re.sub(r"<[^>]{0,7}$", "", re.sub(r"<think>.*?(</think>|$)", "", full, flags=re.S)))
                     send(re.sub(r"<think>.*?(</think>|$)", "", full, flags=re.S))
-                    load = (getattr(chunk, "load_duration", 0) or 0) / 1e9
-                    waited = max((first or time.monotonic()) - started - load, 0.1)
-                    pace.learn(**({"picture": waited / seen} if seen else {"wait": waited}), **({"load": load} if load > 2 else {}),
-                               **({"words": len(shown) / 4} if shown and not calls else {}))
-                    if (getattr(chunk, "prompt_eval_count", 0) or 0) > 50 and getattr(chunk, "prompt_eval_duration", 0):
-                        pace.learn(read=chunk.prompt_eval_count / (chunk.prompt_eval_duration / 1e9))
                     if getattr(chunk, "eval_count", None):  # where the time went, for Details and errors
                         print(f"Timing: {time.monotonic() - started:.1f} s in all. Read {chunk.prompt_eval_count or 0} new tokens "
                               f"in {(chunk.prompt_eval_duration or 0) / 1e9:.1f} s, wrote {chunk.eval_count} at "

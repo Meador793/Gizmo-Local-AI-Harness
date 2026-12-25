@@ -26,7 +26,7 @@ app/
   install.ps1     Windows installer, run as one PowerShell line (kept OUT of the zip: Defender flagged the zip)
   install-mac.sh  Mac installer (wrapped by "Install Gizmo (Mac).command" in the Mac zips)
   settings.json   public defaults: city must stay blank, no tokens
-tests/            run_tests.py (one command), test_gizmo.py, ui_test.mjs, fake_ollama.py, fake_robot.py
+tests/            run_tests.py (one command), test_gizmo.py, ui_test.mjs, live_check.py (real services), fake_ollama.py, fake_robot.py
 downloads/        the release zips linked from the README
 build-release.sh  builds the three zips into dist/
 docs/gizmo.jpg    README screenshot
@@ -51,12 +51,12 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
+- Web search and news: `first_that_answers` in skills.py tries the next service when one refuses (DuckDuckGo's robot check used to read as "No results found"). `get_news(topic)` replaced `get_stock_news` (Yahoo's feed is gone). `current()` drops an old year the model made up; today's date ends the system prompt. `lessons.OUTAGE` keeps "don't use X, it returned an error" out of the lessons. `tests/live_check.py` asks the real services after the tests on GitHub (a warning only).
+- The estimated progress bar on replies was removed at the owner's request: don't bring it back. The model copy bar stays.
 - Speed: context starts at 16k and doubles when needed (`room()` in robot.py); long instructions only with tools; lessons go in the user's message and the last tool set is kept, so Ollama reuses what it has read; big pictures shrunk to 1536 px for the model; book search doesn't hold up the answer. Keep the system prompt the same between turns: any change makes the model reread everything.
-- The reply bar follows the typing: everything before the first word is its first tenth.
 - "Yes" to an offer (`AGREED`) picks tools from the offer; pictures stay in view for 3 more exchanges; picture questions get `CLUES` steps and web_search.
-- Fact checking (refs.py): factual questions are looked up before the answer; code, never the model, writes the APA list. Setting `references`, on by default. Wikipedia and its copies are never sources (`NOT_SOURCES` in skills.py). Trusted sites by topic are in `TRUSTED` (refs.py), primary sources first; PubMed, arXiv and Federal Register go through their APIs. Not yet tried against the live services.
+- Fact checking (refs.py): factual questions are looked up before the answer; code, never the model, writes the APA list. Setting `references`, on by default. Wikipedia and its copies are never sources (`NOT_SOURCES` in skills.py). Trusted sites by topic are in `TRUSTED` (refs.py), primary sources first; PubMed, arXiv and Federal Register go through their APIs.
 - Live dashboards: `make_dashboard` writes a `.dash` spec; dash.py reads the data and stamps it; web/dashboard.html draws it in a sealed frame; gizmo.js polls `/api/dashboard` (5 s files, 60 s stocks).
-- Reply progress bar: `Pace` in robot.py learns timings per model (pace.json) and prints `@@step` before each model call; gizmo.js estimates from it.
 - Answers render headings, bullets, bold, code and tables (`rich()`, plain elements only, never HTML). One palette for diagrams and tags: `COLORS` in gizmo.js.
 - Answers can carry files: `make_file` (mmd, svg, html, md, txt, csv, json, ics, srt), `show_file`, `edit_picture` (Pillow). `hand_over()` prints `@@file {path,size}` before `@@end`; gizmo.js `fileCard` shows them. Fenced mermaid/svg/html in an answer counts too.
 - Files sent with a message are copied to workspace/attached; edits go to the copy.
