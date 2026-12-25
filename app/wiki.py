@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 CATALOG = "https://opds.library.kiwix.org/catalog/v2/entries?count=50&name="
-FILES = "https://download.kiwix.org/"
+FILES = re.compile(r"https://([\w-]+\.)*kiwix\.org/([\w.-]+/)*[\w.-]+\.zim")  # only Kiwix's own addresses, always encrypted
 CHOICES = {  # what the window offers: (Kiwix's name, its flavour)
     "simple": ("wikipedia_en_simple_all", "nopic"),
     "short": ("wikipedia_en_all", "mini"),
@@ -75,11 +75,11 @@ def newest(choice):
             continue
         for link in entry.findall("{*}link"):
             url = link.get("href", "").removesuffix(".meta4")
-            if link.get("type") == "application/x-zim" and url.startswith(FILES) and re.fullmatch(r"[\w.-]+\.zim", url.rsplit("/", 1)[1]):
+            if link.get("type") == "application/x-zim" and FILES.fullmatch(url):
                 found.append((url, int(link.get("length", 0))))
     if not found:
         raise ValueError("Kiwix doesn't list that copy just now. Try again later.")
-    return max(found)  # the names end in the year and month
+    return max(found, key=lambda f: f[0].rsplit("/", 1)[1])  # the names end in the year and month
 
 
 def fetch(url, size, digest, where):
