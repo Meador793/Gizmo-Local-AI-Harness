@@ -62,7 +62,8 @@ def state():
     drive = next((p for p in (where, *where.parents) if p.exists()), Path.home())
     return {**job, "folder": str(where), "file": file.name if file else "", "bytes": file.stat().st_size if file else 0,
             "date": dated(file.name) if file else "", "free": shutil.disk_usage(drive).free, "reader": reader(),
-            "part": any(where.glob("wikipedia_en*.zim.part")) if where.is_dir() else False}
+            "part": next((c for c, kind in CHOICES.items() for f in where.glob("wikipedia_en*.zim.part")
+                          if f.name.replace("-", "_").startswith("_".join(kind) + "_")), "")}  # which copy is half downloaded
 
 
 # ---------- the download ----------
@@ -178,15 +179,45 @@ def delete():
 
 
 # ---------- finding articles ----------
+NOT_ARTICLES = re.compile(r"(Category|Portal|Help|Template|File|Wikipedia|Draft|Module):|.*\(disambiguation\)$")
+ROMAN = {"1": "i", "2": "ii", "3": "iii", "4": "iv", "5": "v"}
+
+
 def _article(html):
     """(opening, the rest) of an article, without its notes and tables; the fact box is kept, as part of the rest."""
     import skills
+    html = re.sub(r"<style\b.*?</style>|<sup[^>]*reference.*?</sup>", "", html, flags=re.S)
     box = (re.search(r"<table[^>]*infobox.*?</table>", html, re.S) or [""])[0]
-    clean = lambda s: skills._text(re.sub(r"<(sup|style)\b.*?</\1>", "", s, flags=re.S))
-    paragraphs = [t for p in re.findall(r"<(?:p|li|dd|h2|h3)\b.*?</(?:p|li|dd|h2|h3)>", re.sub(r"<table\b.*?</table>", "", html, flags=re.S), re.S)
-                  if (t := clean(p))]
-    text = " ".join(paragraphs) or clean(html)
+    clean = lambda part: re.sub(r" ([,.;:)])", r"\1", skills._text(part))
+    pieces = [(tag, t) for tag, part in re.findall(r"<(p|li|dd|h2|h3)\b(.*?)</\1>", re.sub(r"<table\b.*?</table>", "", html, flags=re.S), re.S)
+              if (t := clean(f"<{tag}{part}"))]
+    # the first real paragraph; menus of related articles often come before it
+    first = next((i for i, (tag, t) in enumerate(pieces) if tag == "p" and len(t) > 60), 0)
+    text = " ".join(t for _, t in pieces[first:]) or clean(html)
     return text[:600], f"{clean(box)} {text[600:]}".strip()
+
+
+def _stems(text):
+    import refs
+    return [refs._stem(w) for w in re.findall(r"[a-z0-9]+", refs._plain(text))]
+
+
+def _titles(asked):
+    """(how many main words, address) for every run of words in the question that could be an article's name, longest first.
+    Wikipedia redirects common wordings, so "capital of australia" is the address of Canberra."""
+    import refs
+    import skills
+    said = re.findall(r"[\w'’.-]*\w", asked)
+    for size in range(min(len(said), 9), 0, -1):
+        for start in range(len(said) - size + 1):
+            run = said[start:start + size]
+            main = [w for w in run if w.lower() not in refs.SMALL]
+            if not main or size == 1 and main[0].lower() in skills.VAGUE or size > 1 and run[-1].lower() in refs.SMALL:
+                continue
+            sentence = " ".join(run)
+            for name in dict.fromkeys((sentence[0].upper() + sentence[1:], sentence.lower().capitalize(),
+                                       " ".join(w.lower() if i and w.lower() in refs.SMALL else w[0].upper() + w[1:] for i, w in enumerate(run)))):
+                yield len(main), name.replace(" ", "_")
 
 
 def find(question, many=2):
@@ -194,52 +225,61 @@ def find(question, many=2):
     import refs
     import skills
     file = installed()
-    asked = re.sub(r"\b((what )?does (the )?wikipedia say( about)?|offline|(on|in|from|using|check|search)?\s*(the )?wikipedia)\b", " ", refs.core(question), flags=re.I)
+    asked = re.sub(r"\b((what )?does (the )?wikipedia say( about)?|offline|(on|in|from|using|check|search)?\s*(the )?wikipedia)\b", " ",
+                   refs.core(question), flags=re.I).strip()
     if not file or skills.TIMELY.search(asked) or skills.NEWS.search(asked):
         return []
-    words = list(dict.fromkeys(refs.keywords(asked)))[:8]
+    words = list(dict.fromkeys(w for w in re.findall(r"[a-z0-9]+", refs._plain(asked)) if w not in refs.SMALL and (len(w) > 1 or w.isdigit())))[:9]
     main = [w for w in words if w not in skills.VAGUE] or words
     if not main:
         return []
+    pairs = {(refs._stem(a), refs._stem(b)) for a, b in zip(words, words[1:])}
     try:
         from libzim.reader import Archive
         from libzim.search import Query, Searcher
         from libzim.suggestion import SuggestionSearcher
         zim = Archive(str(file))  # opened for each question and let go, so the file can be deleted or replaced
-        paths = {}
-        titles = SuggestionSearcher(zim)
-        for tries in (main, *([w] for w in main if len(main) > 1)):  # articles named after it
-            paths.update(dict.fromkeys(titles.suggest(" ".join(tries)).get_results(0, 5)))
-        if zim.has_fulltext_index:  # articles that talk about it; with every word first, then without one of them
+        paths = {}  # address: main words of the question that are exactly this article's name
+        for count, path in _titles(asked):
+            if zim.has_entry_by_path(path):
+                real = zim.get_entry_by_path(path).get_item().path
+                paths[real] = max(count, paths.get(real, 0))
+        for path in SuggestionSearcher(zim).suggest(" ".join(main)).get_results(0, 5):
+            paths.setdefault(path, 0)
+        if zim.has_fulltext_index:  # articles that talk about it: with every word first, then without one of them
             search = Searcher(zim)
             for tries in (words, main, *([w for w in main if w != out] for out in main if len(main) > 2)):
-                got = [r.path for r in search.search(Query().set_query(" ".join(tries))).get_results(0, 8)]
-                paths.update(dict.fromkeys(got))
+                got = [r.path for r in search.search(Query().set_query(" ".join(tries))).get_results(0, 12)]
+                for path in got:
+                    paths.setdefault(path, 0)
                 if len(got) >= 5:
                     break
         ranked = []
-        for path in list(paths)[:40]:
+        for path, exact in list(paths.items())[:40]:
             item = zim.get_entry_by_path(path).get_item()
-            if not item.mimetype.startswith("text/html"):
+            if NOT_ARTICLES.match(item.title) or not item.mimetype.startswith("text/html"):
                 continue
             opening, rest = _article(bytes(item.content).decode("utf-8", "replace"))
-            if "may refer to" in opening[:200] or not refs.about(main, item.title, f"{opening} {rest}"):
+            if len(opening) < 60 or re.search(r"\b(may|can|could) (also )?(refer to|mean)\b", opening[:200]):
                 continue
-            named = refs.keywords(item.title)
-            # its name is what was asked about, with nothing else in the name; then how much its opening says about it
-            score = 3 * refs.shared(main, item.title) - .7 * sum(refs.shared([n], " ".join(words)) == 0 for n in named) + refs.shared(main, opening) + refs.shared(words, f"{opening} {rest}")
-            ranked.append((score, item.title, item.path, opening, rest))
+            text = f"{opening} … {refs.passage(rest, words)}"
+            has, name, start = _stems(f"{item.title} {text}"), set(_stems(item.title)) - refs.SMALL, set(_stems(f"{item.title} {opening}"))
+            count = lambda wanted, there: sum(refs._stem(w) in there or ROMAN.get(w) in there for w in wanted)
+            if exact < 2 and count(main, set(has)) < max(1, round(len(main) * .7)):
+                continue  # mentions a word or two of it, but isn't about it
+            named = count(words, name)
+            score = (3 * exact + 2 * named * named / max(1, len(name)) + count(main, start) + 1.5 * count(words, set(has))
+                     + 1.5 * len(pairs & set(zip(has, has[1:]))))
+            ranked.append((score, item.title, text))
         ranked.sort(key=lambda r: -r[0])
         month = re.search(r"_(\d{4}-\d\d)", file.name)
-        out, seen = [], set()
-        for _, title, path, opening, rest in ranked:
-            if title in seen or len(out) == many:
-                continue
-            seen.add(title)
-            source = refs.finish({"title": title, "site": "Wikipedia", "date": month[1] if month else "",
-                                  "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_"))})
-            out.append({**source, "text": f"{opening} … {refs.passage(rest, words)}", "trusted": False, "offline": True})
-        return out
+        out = {}
+        for _, title, text in ranked:
+            if title not in out and len(out) < many:
+                source = refs.finish({"title": title, "site": "Wikipedia", "date": month[1] if month else "",
+                                      "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_"))})
+                out[title] = {**source, "text": text, "trusted": False, "offline": True}
+        return list(out.values())
     except Exception as error:
         print("Offline Wikipedia:", error or type(error).__name__)
         return []
