@@ -1,0 +1,14 @@
+name: wiki real check
+on: [push]
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install libzim==4.1.0 ollama==0.6.5 pypdf==7.4.0 pillow==13.0.0 send2trash==1.8.3 mcp==2.4.0
+      - run: python -u real.py

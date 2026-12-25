@@ -339,6 +339,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (WEB / path[1:]).read_bytes(), "image/jpeg")
         if path == "/dashboard.html":  # the drawing part only; the window runs it sealed, with the data handed in
             return self.send(200, (WEB / "dashboard.html").read_bytes(), "text/plain; charset=utf-8")
+        if path == "/api/wiki":
+            import wiki
+            return self.send(200, wiki.state())
         if path == "/api/dashboard":
             import dash
             f, root = self.workspace_file(query)
@@ -423,6 +426,27 @@ class Handler(BaseHTTPRequestHandler):
                     unload(old)  # don't keep two models in memory
             threading.Thread(target=apply, daemon=True).start()
             return self.send(200, {})
+        if path == "/api/wiki":  # the offline Wikipedia: download, stop, delete
+            import wiki
+            do = msg.get("do")
+            if do == "download":
+                where = str(msg.get("folder", "")).strip()
+                if msg.get("which") not in wiki.CHOICES or (where and not Path(where).is_absolute()):
+                    return self.send(400, {"error": "Give the whole folder address, such as D:\\Wikipedia."})
+                if where and Path(where) != wiki.folder():
+                    save_settings({"wiki_folder": where})
+                if not wiki.download(msg["which"]):
+                    return self.send(409, {"error": "There is already a copy, or one is downloading."})
+            elif do == "stop":
+                wiki.stop()
+            elif do == "delete":
+                try:
+                    wiki.delete()
+                except OSError:
+                    return self.send(409, {"error": "Gizmo is reading it just now. Try again in a moment."})
+            else:
+                return self.send(400, {"error": "Unknown action."})
+            return self.send(200, wiki.state())
         if path == "/api/restart":
             threading.Thread(target=restart, daemon=True).start()
             return self.send(200, {})

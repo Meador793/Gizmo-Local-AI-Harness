@@ -302,8 +302,18 @@ def web_search(query: str) -> str:
         query: What to search for, in a few words.
     """
     import refs
+    import wiki
     found = []
-    for title, snippet, link in search_results(query)[:6]:
+    try:
+        results = search_results(query)[:6]
+    except OSError:  # offline: the downloaded Wikipedia, if there is one
+        results = []
+        if not wiki.installed():
+            raise
+    if not results and (articles := wiki.find(query)):
+        FOUND.extend(articles)
+        return "From the offline copy of Wikipedia (it may be out of date):\n" + "\n".join(f"- ({s['short']}) {s['title']}: {s['text']}" for s in articles)
+    for title, snippet, link in results:
         source = {**refs.finish({"title": title, "site": (urllib.parse.urlparse(link).hostname or "").removeprefix("www."), "url": link}), "trusted": True}
         FOUND.append(source)  # for the reference list, which code writes
         found.append(f"- ({source['short']}) {title}: {snippet} {link}")
