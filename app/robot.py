@@ -512,6 +512,8 @@ def main():
             calls, parts = [], []
             last = messages[-1]
             extra["options"] = room(messages, extra.get("tools", ()))
+            if checked or skills.WEB_READ:
+                extra["options"]["temperature"] = 0.3  # facts from sources, not invention
 
             def write(out):  # runs beside the speaking, so text streams to the app while Gizmo talks
                 full, shown = "", ""
@@ -578,7 +580,8 @@ def main():
         else:  # still working when the steps ran out: say so instead of stopping silently
             say(f"I stopped after {steps} steps. Say keep going to continue.")
             said.append(f"(Stopped after {steps} steps.)")
-        if checked and said:  # written by code from the pages themselves; shown, not spoken
+        sources = sources or skills.FOUND
+        if (checked or skills.FOUND) and said and skills.APP:  # written by code from the pages themselves; shown, not spoken
             answer = " ".join(said)
             listed = refs.listing(answer, sources, library(), bool(re.search(r"^\W*references\W*$", "".join(parts), re.I | re.M)))
             print("@@tok " + json.dumps("\n\n" + listed), flush=True)

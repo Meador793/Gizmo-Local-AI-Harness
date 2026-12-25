@@ -442,7 +442,7 @@ function line(text) {  // one line Gizmo printed
     if (/^Robot: (Conversation saved|Saved conversations deleted)/.test(text)) refresh();
   } else if (text.trim()) {
     log(text + '\n');
-    if (live?.dataset.pending !== undefined && /error|Traceback|failed/i.test(text)) {  // a problem, not silence
+    if (live?.dataset.pending !== undefined && /^(Traceback|\[WinError|\w*(Error|Exception)\b)/.test(text)) {  // a problem, not silence
       live.textContent = 'Something went wrong: ' + text; delete live.dataset.pending; live = null;
     }
   }
@@ -500,6 +500,7 @@ async function refresh(again) {
   $('workspace').value = s.workspace || '';
   $('apify').value = s.apify_token || '';
   $('firecrawl').value = s.firecrawl_key || '';
+  $('tavily').value = s.tavily_key || '';
   if (document.activeElement !== $('mcp')) $('mcp').value = st.mcp || '';
   if (document.activeElement !== $('lessons')) $('lessons').value = st.lessons || '';
   $('forget').hidden = !(s.always_allow || []).length;
@@ -520,7 +521,7 @@ async function saveSettings() {
   await api('settings', {input: $('mic').value || null, output: $('out').value || null, model: $('model').value,
     speech_speed: +$('speed').value, think: $('think').checked, agent: $('agent').checked, references: $('references').checked, speak: $('speak').checked, listen: $('listen').checked,
     city: $('city').value.trim(), workspace: $('workspace').value.trim(), apify_token: $('apify').value.trim(),
-    firecrawl_key: $('firecrawl').value.trim()});
+    firecrawl_key: $('firecrawl').value.trim(), tavily_key: $('tavily').value.trim()});
   say('Using your new settings…');
 }
 {

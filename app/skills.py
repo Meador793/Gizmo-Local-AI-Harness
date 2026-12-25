@@ -218,7 +218,8 @@ def _duckduckgo(query):
 def _tavily(query):
     """Tavily: a search service for AI assistants, free without a key up to a limit it doesn't publish (then it answers 429)."""
     found = json.loads(web("https://api.tavily.com/search", json.dumps({"query": query, "max_results": 8}).encode(), timeout=3,
-                           **{"Content-Type": "application/json", "X-Tavily-Access-Mode": "keyless"}))["results"]
+                           **{"Content-Type": "application/json", **({"Authorization": "Bearer " + SETTINGS["tavily_key"]} if SETTINGS.get("tavily_key")
+                                                                     else {"X-Tavily-Access-Mode": "keyless"})}))["results"]
     return [(r.get("title") or r["url"], " ".join((r.get("content") or "").split())[:400], r["url"]) for r in found]
 
 
@@ -238,7 +239,8 @@ def timeless(question):
                   "", question, flags=re.I)
 
 
-COMMON = set("buy get find recipe recipes sing sings sang sung song songs first last next best new old good invented wrote written made play plays played actor band".split())
+# words that say little about the subject: "who made the song cotton eye joe" is about cotton eye joe
+VAGUE = set("buy get find recipe recipes sing sings sang sung song songs first last next best new old good invented wrote write written writer made make makes create created maker play plays played actor band artist singer author movie movies film show book direct directed director built build builds founded found founder discovered painted painter designed sold started starring star starred fix repair replace remove clean cook bake grow choose use used work works working happen happens happened called name named cost costs live lives lived stand stands mean means meaning kind type types thing things people person good bad safe really actually world".split())
 
 
 def _bing(query):
@@ -248,11 +250,14 @@ def _bing(query):
     plain = refs.core(re.sub(r"\(site:.*\)", "", query))
     words = refs.keywords(timeless(plain))
     place = place_in(plain).split()
+    vague = [w for w in words if w in VAGUE]
+    main = place + [w for w in words if w not in place and w not in vague]
+    asked = re.sub(r"^\W*what'?s\b", "what is", plain.strip(), flags=re.I)
+    # "how does a car engine work" finds the word "does": also without its opening
+    bare = re.sub(r"^\W*(who|what|when|where|why|how|which|is|are|do|does|did|can|should)\b( (is|are|was|were|do|does|did|can|should|the|a|an|i|you|we|to|best way|way))*\b", "", asked, flags=re.I).strip()
+    asks = dict.fromkeys(q for q in (asked, bare, " ".join(main), " ".join(main + vague)) if q.strip())
     found = {}
-    common = [w for w in words if w in COMMON]  # last: "sings cotton eyed joe" finds the word "sings" in dictionaries
-    asks = dict.fromkeys(q for q in (re.sub(r"^\W*what'?s\b", "what is", plain.strip(), flags=re.I),
-                                     " ".join(place + [w for w in words if w not in place and w not in common] + common)) if q.strip())
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(4) as pool:
         for results in pool.map(lambda q: feed("https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss"})), asks):
             for r in results:
                 found.setdefault(r["link"], (r["title"], r["text"], r["link"]))
@@ -265,7 +270,11 @@ def search_results(query):
     results = first_that_answers([
         ("DuckDuckGo", lambda: _duckduckgo(query)),
         ("Tavily", lambda: _tavily(query)), ("Bing", lambda: _bing(query))])
-    return [r for r in results if not NOT_SOURCES.search(urllib.parse.urlparse(r[2]).hostname or "")][:8]
+    import refs
+    main = set(refs.keywords(NEWS.sub("", timeless(refs.core(re.sub(r"\(site:.*\)", "", query)))))) - VAGUE
+    # at least half of what it's about: a film called "Made" is no answer to who made a song
+    return [r for r in results if not NOT_SOURCES.search(urllib.parse.urlparse(r[2]).hostname or "")
+            and 2 * refs.shared(main, f"{r[0]} {r[1]}") >= len(main)][:8]
 
 
 def headlines(topic):
@@ -292,13 +301,18 @@ def web_search(query: str) -> str:
     Args:
         query: What to search for, in a few words.
     """
-    found = [f"- {title}: {snippet} ({link})" for title, snippet, link in search_results(query)[:5]]
+    import refs
+    found = []
+    for title, snippet, link in search_results(query)[:6]:
+        source = {**refs.finish({"title": title, "site": (urllib.parse.urlparse(link).hostname or "").removeprefix("www."), "url": link}), "trusted": True}
+        FOUND.append(source)  # for the reference list, which code writes
+        found.append(f"- ({source['short']}) {title}: {snippet} {link}")
     if NEWS.search(query):  # search pages for "latest news" are mostly front pages; the stories are in the news feeds
         try:
             found.append("From the news this week:\n" + _news_lines(headlines(NEWS.sub("", query).strip())[:5]))
         except OSError as error:
             print("News:", error)
-    return "\n".join(found) or "No results found."
+    return "\n".join(found) or "Nothing about this was found. Tell the user you couldn't find it. Don't guess, and don't name any source."
 
 
 def _times(html):
@@ -1241,6 +1255,7 @@ def tools_for(text):
     import mcp_host
     global ASKED, FAILED, WEB_READ
     ASKED, FAILED, WEB_READ = text, False, False
+    FOUND.clear()
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
         names |= {"list_files", "read_file", "edit_file", "write_file", "run_command", "make_file", "show_file"}
@@ -1289,6 +1304,7 @@ WEB_TOOLS = ("get_weather", "get_stocks", "get_news", "get_games", "web_search",
 
 
 CORRECTION = TOPICS[-1][0]
+FOUND = []  # in this turn: what web_search turned up
 FAILED = WEB_READ = False  # in this turn: a tool failed; something from the internet was read
 
 
@@ -1321,14 +1337,16 @@ def run(name, args):
             return f"{name} failed: {error}. This is probably temporary: try another tool now. Don't save a lesson about it."
         return f"{name} failed: {error}. If you find out how to avoid this, save it with learn_lesson."
     _event(id=tid, state="done", text=str(result)[:300])
-    if name in ("web_search", "read_webpage", "get_news") or name.startswith(("apify__", "firecrawl__")):
+    if name == "web_search" and APP and FOUND:
+        result += "\n\n[Answer from these results only. After each fact, copy its source from the brackets. Don't write a reference list; the app adds it.]"
+    elif name in ("web_search", "read_webpage", "get_news") and "Nothing about this" not in result or name.startswith(("apify__", "firecrawl__")):
         result = f"{result}\n\n{CITE.format(today=time.strftime('%B %d, %Y').replace(' 0', ' '))}"
     return result
 
 
 # every model, big or small, gets the pattern with each web result, not only once in its instructions
-CITE = ("[Cite what you use from this in APA style (7th edition). In the text: (Author or Site, Year). At the end, "
-        "under References: Author, A. A. (Year, Month Day). Title of page. Site Name. URL\n"
+CITE = ("[Cite what you use from this in APA style (7th edition). In the text, in brackets: the last name of the "
+        "author, or the site's name, then the year. At the end, a list called References: author, date in brackets, title, site, URL.\n"
         "No author: start with the title. No date: write (n.d.) and end with: Retrieved {today}, from URL]")
 
 

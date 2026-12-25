@@ -196,6 +196,8 @@ def rank(host, sites):
 def pages(question, words):
     """Up to 3 pages about the question, really opened and read: trusted ones, or the open web only when none can be."""
     import skills
+    every, words = words, [w for w in words if w not in skills.VAGUE] or words  # "who directed jaws" is about jaws
+    how = READ * (2 if re.match(r"\W*(how|recipe|best way)\b", question, re.I) else 1)  # steps take more room
     sites = list(dict.fromkeys(site for t in topics(question) for site in TRUSTED[t][1]))
     scope = " OR ".join(f"site:{site}" for site in sites[:6])
     pool = ThreadPoolExecutor(10)
@@ -243,7 +245,7 @@ def pages(question, words):
         if job.done() and not job.exception() and len(job.result()["text"]) > 200 and job.result()["title"]:
             p = job.result()
             if fits(p):  # one shared word isn't enough
-                text = passage(p["text"], keywords(when), READ * 2) if timely else passage(p["text"], words)
+                text = passage(p["text"], keywords(when), READ * 2) if timely else passage(p["text"], every, how)
                 if listed.get(p["url"], ("", ""))[1]:
                     text = f"{listed[p['url']][1]}\n{text}"  # the search engine's own pick first: pages often start with menus
                 if timely and p.get("times"):  # the dates that match the question first
@@ -255,8 +257,11 @@ def pages(question, words):
                          "text": "(Only the search result's summary; the page itself wasn't read.) " + listed[url][1]}
                         for r, url in links[:6] if url not in opened and about(words, *listed[url][:2])
                         and shared(place, " ".join(listed[url][:2])) == len(place)]
-    found[False].sort(key=lambda s: -shared(words, s["title"]))
-    return found[True][:3] or found[False][:3]
+    found[False].sort(key=lambda s: -shared(every, s["title"]))
+    best = found[True][:3] or found[False][:3]
+    if best:  # what most pages agree on, in case the opened ones miss the point
+        best[0]["others"] = "\n".join(f"- {t}: {s[:160]}" for u, (t, s, _) in listed.items() if u not in {b["url"] for b in best})[:900]
+    return best
 
 
 def _on(line, question):
@@ -392,7 +397,8 @@ def notes(sources):
     """What the model gets to answer from."""
     return ("[Sources Gizmo just opened. Answer from them, not from memory. After each fact, cite its source exactly as shown in "
             "the brackets. Take numbers from the first source that has them. If they don't answer the question, use web_search if you have it; otherwise say so. Don't write a reference list; the app adds it.\n\n"
-            + "\n\n".join(f"({s['short']}) {s['title']}\n{s['text']}" for s in sources) + "]")
+            + "\n\n".join(f"({s['short']}) {s['title']}\n{s['text']}" for s in sources)
+            + ("\n\nOther search results, to compare with:\n" + sources[0]["others"] if sources and sources[0].get("others") else "") + "]")
 
 
 def listing(answer, sources, library, own_list=False):

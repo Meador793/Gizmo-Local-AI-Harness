@@ -300,7 +300,7 @@ def fake_web(url, data=None, **headers):
                                         "html_url": "https://www.federalregister.gov/d/1", "agencies": [{"name": "Transportation Department"}, {"name": "Federal Aviation Administration"}]}]}).encode()
     if "duckduckgo" in url:
         links = ["https://www.reddit.com/r/sky", *PAGES]
-        return "".join(f'<a class="result__a" href="{u}">t</a><a class="result__snippet" href="#">s</a>' for u in links).encode()
+        return "".join(f'<a class="result__a" href="{u}">Why the sky is blue</a><a class="result__snippet" href="#">s</a>' for u in links).encode()
     if "openlibrary" in url:
         return json.dumps({"docs": [
             {"key": "/works/OL1W", "title": "Blue Sky", "author_name": ["Nora Vell"], "first_publish_year": 1999, "subject": ["Fiction", "Sky"]},
@@ -667,6 +667,33 @@ class Conversation(unittest.TestCase):
         for q in ("make this an ICM", "use the icm architect skill", "restructure my existing folder into a workspace", "Map this repo please"):
             self.assertEqual([n for n, _ in skills.skills_for(q)], ["icm-architect"], q)
             self.assertIn("use_skill", {f.__name__ for f in skills.tools_for(q)}, q)
+
+    def test_unrelated_results_never_reach_the_model(self):
+        """From a real miss: "who made the song cotton eye joe" found a film called Made, and the model made up an answer."""
+        import refs
+        asked = []
+
+        def web(url, data=None, **headers):
+            asked.append(url)
+            if "bing" not in url:
+                raise PermissionError("no")
+            item = "<item><title>{}</title><link>https://{}</link><description>{}</description></item>"
+            right = "q=cotton+eye+joe&" in url
+            return ("<rss><channel>" + (item.format("Rednex - Cotton Eye Joe", "songs.example/", "The 1994 hit") if right
+                                        else item.format("Made (2001) - IMDb", "films.example/", "Directed by Jon Favreau")) + "</channel></rss>").encode()
+
+        real, skills.web = skills.web, web
+        skills._resting.clear()
+        try:
+            self.assertEqual([r[2] for r in skills.search_results("who made the song cotton eye joe")], ["https://songs.example/"], asked)
+            skills.FOUND.clear()
+            self.assertIn("1994 hit", skills.web_search("who made the song cotton eye joe"))
+            self.assertEqual(len(skills.FOUND), 1)
+            self.assertIn("Don't guess", skills.web_search("who painted zebra umbrellas"))
+        finally:
+            skills.web = real
+            skills._resting.clear()
+            skills.FOUND.clear()
 
     def test_the_way_of_asking_is_not_searched(self):
         import refs
@@ -1106,7 +1133,7 @@ class Release(unittest.TestCase):
     def test_public_settings_have_no_personal_details(self):
         settings = json.loads((REPO / "app" / "settings.json").read_text(encoding="utf-8-sig"))
         self.assertEqual(settings.get("city", ""), "")
-        for key in ("apify_token", "firecrawl_key", "always_allow", "pinned"):
+        for key in ("apify_token", "firecrawl_key", "tavily_key", "always_allow", "pinned"):
             self.assertFalse(settings.get(key), key)
         page = (REPO / "app" / "web" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="city" placeholder="For example:', page)  # a sample city, never the owner's
