@@ -72,7 +72,7 @@ fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked')
         print("You:", msg["typed"], flush=True)
         if msg.get("files"):
             print("Files:", json.dumps(msg["files"]), flush=True)
-        time.sleep(0.3)
+        time.sleep(4 if "first quick" in msg["typed"] else 0.3)  # long enough to type the next ones on a slow computer
         for t in ["Hi ", "there! ", "I'm Gizmo."]:
             time.sleep(0.15); print("@@tok " + json.dumps(t), flush=True)
         print("Timing: 1.2 s in all. Read 40 new tokens in 0.4 s, wrote 6 at 9.0 a second.", flush=True)
