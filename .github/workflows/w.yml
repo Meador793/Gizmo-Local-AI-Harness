@@ -11,4 +11,4 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install libzim==4.1.0 ollama==0.6.5 pypdf==7.4.0 pillow==13.0.0 send2trash==1.8.3 mcp==2.4.0
-      - run: python -u real.py
+      - run: python -u real.py simple
