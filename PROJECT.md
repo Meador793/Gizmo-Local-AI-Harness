@@ -22,7 +22,7 @@ app/
   wiki.py         offline Wikipedia: downloads a Kiwix .zim (resume, checksum) and finds articles in it with libzim
   dash.py         live dashboards: reads their data (CSV, JSON, stocks)
   lessons.py      self-improvement: lessons by topic, scores, consolidation, permanent rules
-  web/            the window: index.html, gizmo.js, bg/ (17 backgrounds, milky-way is the default)
+  web/            the window: index.html, gizmo.js, bg/ (27 backgrounds, milky-way is the default)
   skills/         SKILL.md folders (icm-architect is bundled)
   install.ps1     Windows installer, run as one PowerShell line (kept OUT of the zip: Defender flagged the zip)
   install-mac.sh  Mac installer (wrapped by "Install Gizmo (Mac).command" in the Mac zips)
