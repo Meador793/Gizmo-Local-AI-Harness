@@ -1258,7 +1258,7 @@ class Server(unittest.TestCase):
     def test_every_background_loads(self):
         status, body = self.get("/bg/list.json")
         scenes = json.loads(body)["names"]
-        self.assertEqual(len(scenes), 27)
+        self.assertEqual(len(scenes), 33)
         self.assertIn("milky-way", scenes)  # the default
         self.assertEqual(self.post("/api/scene", {"name": "forest"}), 200)
         self.assertEqual(json.loads(self.get("/bg/list.json")[1])["scene"], "forest")  # remembered for the next start

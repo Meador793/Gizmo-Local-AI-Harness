@@ -70,7 +70,7 @@ const log = await p.textContent('#log');
 if (!log.includes('Timing:') || !log.includes('Files: ["wifi notes.txt"]')) throw Error('log: ' + log);
 // every background loads, and the picker lists them all
 const scenes = await p.$$eval('#scene option', o => o.map(x => x.value));
-if (scenes.length !== 27 || scenes.includes('mountains')) throw Error('scenes: ' + scenes);
+if (scenes.length !== 33 || scenes.includes('mountains')) throw Error('scenes: ' + scenes);
 for (const n of scenes) { const r = await p.request.get(`http://127.0.0.1:${port}/bg/${n}.jpg`); if (r.status() !== 200) throw Error('bg ' + n + ' ' + r.status()); }
 await p.selectOption('#scene', 'milky-way');
 await p.setViewportSize({width: 1920, height: 1080});
