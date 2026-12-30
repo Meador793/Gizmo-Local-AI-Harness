@@ -1278,6 +1278,8 @@ def edit_word(path: str, old_text: str = "", new_text: str = "") -> str:
         new_text: What to put there instead; more lines become more paragraphs. Leave it empty to delete old_text.
     """
     import office
+    if old_text and str(old_text).strip() == str(new_text).strip():
+        raise ValueError("old_text and new_text are the same, so nothing would change. Put the new words in new_text")
     source, target = _edit_copy(path, (".docx",))
     done = office.change_word(source, target, str(old_text), str(new_text))
     EDITED[_inside(path)] = EDITED[source] = target

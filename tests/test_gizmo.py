@@ -533,6 +533,10 @@ class MakingOfficeFiles(unittest.TestCase):
         self.assertEqual(self.text("made/p.xlsx"), "## Sheet: P\nKind,Item,Cost\nFood,Cake,30\n,Ice,50\nTotal,,=SUM(C2:C3)")
         self.assertIn("add up to 3; that is corrected", skills.make_file("q.xlsx", "A,B\nx,1\ny,2\nTotal,4"))
         self.assertIn("Check C4", skills.make_file("q2.xlsx", "A,B,C\nx,1,5\ny,2,5\nTotal,,4"))
+        skills.make_file("n.xlsx", "| A | B |\n|---|---|\n| x | 1 |\n| y | 2 |\n| **Total** | **3** |\n\n**Formula: =SUM(D2:D13)**")  # a remark under the table
+        self.assertTrue(self.text("made/n.xlsx").endswith("Total,=SUM(B2:B3)"))
+        with self.assertRaisesRegex(ValueError, "are the same"):
+            skills.edit_word("made/none.docx", "$1,480", "$1,480")
         with self.assertRaisesRegex(ValueError, "row 4 is the total"):
             skills.edit_excel("made/q.xlsx", "A4 = Lena")
         skills.make_file("r.xlsx", "Kind,Item,Cost\nFood,Cake,$3\nFood,Ice,$5\nTOTAL,$8")  # the total under the wrong column

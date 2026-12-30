@@ -251,7 +251,7 @@ def make_excel(target, text):
         body = body.strip("\n")
         if body.lstrip().startswith("|"):  # a Markdown table instead of CSV
             rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in body.splitlines()
-                    if line.strip() and not re.fullmatch(r"[\s:|-]+", line)]
+                    if line.lstrip().startswith("|") and not re.fullmatch(r"[\s:|-]+", line)]
         else:
             first = body.split("\n", 1)[0]
             rows = list(csv.reader(io.StringIO(body), delimiter="\t" if "\t" in first and "," not in first else ",", skipinitialspace=True))
@@ -282,11 +282,17 @@ def make_excel(target, text):
 TOTAL = re.compile(r"(grand )?totals?\b", re.I)
 
 
+def _total_row(sheet):
+    """The row with the total, 0 without one. A note may stand under it."""
+    last = max((c.row for r in sheet.iter_rows() for c in r if c.value is not None), default=0)
+    return next((r for r in range(last, max(last - 3, 2), -1) if any(isinstance(c.value, str) and TOTAL.match(c.value) for c in sheet[r])), 0)
+
+
 def _totals(sheet):
     """A total typed as a number becomes a real sum, so it follows later changes. One that doesn't add up is reported back."""
     from openpyxl.utils import get_column_letter
-    last = sheet.max_row
-    if last < 4 or not any(isinstance(c.value, str) and TOTAL.match(c.value) for c in sheet[last]):
+    last = _total_row(sheet)
+    if last < 4:
         return ""
     wrong = []
     # with numbers in one column only, there is nothing else the total could mean
@@ -657,15 +663,15 @@ def change_excel(source, target, changes, sheet=""):
                 said.append(f"{cell.coordinate}{f' ({name})' if isinstance(name, str) else ''}: {_shown(was) if was is not None else '(empty)'} → {_shown(cell.value) if cell.value is not None else '(empty)'}")
             elif m := re.fullmatch(r"add row\s*[:=]?\s*(.+)", line, re.I):
                 last = max((c.row for r in page.iter_rows() for c in r if c.value is not None), default=0)
-                at = last + 1
-                if last > 2 and any(isinstance(c.value, str) and TOTAL.match(c.value) for c in page[last]):
+                at, total = last + 1, _total_row(page)
+                if total:
                     try:
-                        _shift(book, page, last, 1)  # above the total, where it counts
-                        at = last
+                        _shift(book, page, total, 1)  # above the total, where it counts
+                        at = total
                     except ValueError:
                         pass
                 blocked |= _fill(page, at, row(m[1]), at - 1 if at > 2 else 0)
-                said.append(f"new row {at}" + (", above the total" if at == last else "") + _named(page, at))
+                said.append(f"new row {at}" + (", above the total" if at == total else "") + _named(page, at))
             elif m := re.fullmatch(r"insert row\s+(\d+)\s*[:=]\s*(.+)", line, re.I):
                 at = int(m[1])
                 _shift(book, page, at, 1)
