@@ -635,57 +635,10 @@ def read_sheets(path):
         return "\n\n".join(f"## Sheet: {f.stem.removeprefix('book-')}\n{f.read_text(encoding='utf-8', errors='replace').strip()}" for f in sheets)
 
 
-def read_modern(path):
-    """Word, Excel and PowerPoint files (2007 and newer), for people without LibreOffice."""
-    kind = path.suffix.lower()
-    table = lambda rows: "\n".join("| " + " | ".join(" ".join(c.split()) for c in row) + " |" + ("\n|" + "---|" * len(row) if i == 0 else "")
-                                   for i, row in enumerate(rows))
-    if kind in (".xlsx", ".xlsm"):
-        import csv
-        import io
-        import openpyxl
-        book, parts = openpyxl.load_workbook(path, read_only=True, data_only=True), []
-        for sheet in book.worksheets:
-            out = io.StringIO()
-            for row in sheet.iter_rows(values_only=True):
-                if any(v is not None for v in row):
-                    csv.writer(out, lineterminator="\n").writerow(
-                        [v.isoformat(" ").removesuffix(" 00:00:00") if hasattr(v, "year") and hasattr(v, "hour") else v for v in row])
-            parts.append(f"## Sheet: {sheet.title}\n{out.getvalue().strip()}")
-        book.close()  # Windows can't replace or delete a file that is still open
-        return "\n\n".join(parts)
-    if kind == ".docx":
-        import docx
-        from docx.table import Table
-        parts = []
-        for block in docx.Document(str(path)).iter_inner_content():
-            if isinstance(block, Table):
-                parts.append(table([[c.text for c in row.cells] for row in block.rows]))
-            elif block.text.strip():
-                style = (block.style.name if block.style else "") or ""
-                level = re.fullmatch(r"Heading (\d)", style)
-                parts.append(("#" * int(level[1]) + " " if level else "- " if style.startswith("List") else "") + block.text.strip())
-        return "\n\n".join(parts)
-    if kind in (".pptx", ".pptm"):
-        import pptx
-
-        def said(shapes):
-            for shape in shapes:
-                if hasattr(shape, "shapes"):  # a group
-                    yield from said(shape.shapes)
-                elif getattr(shape, "has_table", False):
-                    yield table([[c.text for c in row.cells] for row in shape.table.rows])
-                elif shape.has_text_frame and shape.text_frame.text.strip():
-                    yield shape.text_frame.text.strip()
-        return "\n\n".join("\n".join([f"## Slide {i}", *said(slide.shapes)]
-                                     + ([f"Speaker notes: {slide.notes_slide.notes_text_frame.text}"] if slide.has_notes_slide and slide.notes_slide.notes_text_frame else []))
-                           for i, slide in enumerate(pptx.Presentation(str(path)).slides, 1))
-    return ""
-
-
 def read_office(path):
     if not office_program():
-        return read_modern(path)
+        import office
+        return office.read(path)
     if path.suffix.lower() in SHEETS:
         return read_sheets(path)
     from liteparse import LiteParse
@@ -797,6 +750,13 @@ def attached_text(limit=24000):
     for name in ATTACHED:
         f = KNOWLEDGE / Path(name).name  # names come from the app: never leave the folder
         source = f if f.suffix.lower() in TEXT else READ / (f.name + ".txt")
+        if f.suffix.lower() in (".xlsx", ".xlsm") and f.is_file():  # with its row numbers and column letters, so cells can be changed
+            import office
+            try:
+                parts.append(f"### {f.name}\n{office.grid(f)}")
+                continue
+            except Exception as error:
+                print("Couldn't read", f.name, error)
         body = (source.read_text(encoding="utf-8", errors="replace") if source.exists()
                 else "(Gizmo couldn't read this kind of file. Ask the user to save it as Word (.docx), Excel (.xlsx), PowerPoint (.pptx) or PDF "
                      "and send that instead.)" if f.suffix.lower() in OFFICE
@@ -1051,11 +1011,16 @@ def list_files(folder: str = ".") -> str:
 
 
 def read_file(path: str) -> str:
-    """Read a text file in the workspace folder.
+    """Read a file in the workspace folder: text, Word or Excel (with its column letters and row numbers).
 
     Args:
         path: The file's path inside the workspace, such as "site/index.html".
     """
+    target = _inside(path)
+    if target.suffix.lower() in OFFICE:
+        import office
+        text = office.grid(target) if target.suffix.lower() in (".xlsx", ".xlsm") else read_office(target)
+        return text[:60000] or "This kind of file can't be read. Ask the user to save it as .docx, .xlsx or PDF."
     return _inside(path).read_text(encoding="utf-8", errors="replace")[:60000]
 
 
@@ -1083,6 +1048,8 @@ def edit_file(path: str, old_str: str, new_str: str) -> str:
         new_str: The text to put in its place.
     """
     target = _inside(path)
+    if target.suffix.lower() in OFFICE:
+        raise ValueError("use edit_word for .docx files and edit_excel for .xlsx files")
     if old_str == new_str:
         raise ValueError("old_str and new_str are the same, so there is nothing to change")
     if not old_str:  # only for a new file: an empty old_str matches everywhere in an existing one
@@ -1105,7 +1072,8 @@ def edit_file(path: str, old_str: str, new_str: str) -> str:
 # ---------- giving files back: shown in the conversation under the answer ----------
 GIVEN = []  # files to show when this answer ends
 LAST = []  # files shown with the answer before, so "make it bigger" has something to change
-MAKES = {".html", ".svg", ".mmd", ".md", ".txt", ".csv", ".json", ".ics", ".srt"}  # nothing that runs on its own
+MAKES = {".html", ".svg", ".mmd", ".md", ".txt", ".csv", ".json", ".ics", ".srt", ".docx", ".xlsx"}  # nothing that runs on its own
+EDITED = {}  # in this answer: the file a change was asked for, and its edited copy, so more changes go into the same copy
 
 
 def _give(target):
@@ -1126,14 +1094,17 @@ def _free(target):
 def make_file(name: str, content: str) -> str:
     """Make a new file and show it to the user in the conversation. Use it for anything better seen than told:
     a diagram or chart (name.mmd, in Mermaid), a drawing (name.svg), a web page, game or small app
-    (name.html, everything in one file, no internet), a document (name.md or name.txt), a table (name.csv).
+    (name.html, everything in one file, no internet), a document (name.md or name.txt), a table (name.csv), a Word file (name.docx, written
+    in Markdown), an Excel file (name.xlsx, written as CSV; formulas such as =SUM(B2:B9) work, and a line
+    "## Sheet: Name" starts another sheet). To change a Word or Excel file, use edit_word or edit_excel instead.
     Use color to show which things belong together. In a Mermaid flowchart, add a color to each box by its group, such as
     A[Plan]:::blue --> B[Build]:::green; the colors are blue, green, orange, purple, red, teal, pink and gray. In a
     drawing or page, give each group its own color, and leave a drawing's background empty.
 
     Args:
         name: The file's name with its ending, such as "plan.mmd" or "budget.csv".
-        content: The whole text of the file.
+        content: The whole text of the file. For a .docx or .xlsx, it can also be the path of a .md, .txt or .csv file in
+            the workspace to turn into one.
     """
     content = content.strip()
     if fenced := re.fullmatch(r"```\w*\n(.*?)\n?```", content, re.S):  # small models often wrap it in a code block
@@ -1146,8 +1117,15 @@ def make_file(name: str, content: str) -> str:
     if kind == ".svg" and "xmlns=" not in content:  # needed for an SVG to show as a picture
         content = content.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
     target = _free(_inside("made") / ((re.sub(r"[^\w -]+", "-", stem).strip("- ")[:60] or "file") + kind))
-    target.write_text(content, encoding="utf-8")
-    return f"Made {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+    note = ""
+    if kind in (".docx", ".xlsx"):
+        import office
+        if "\n" not in content and re.fullmatch(r"[^|=,]{1,200}\.(md|txt|csv|tsv)", content, re.I) and _inside(content).is_file():
+            content = _inside(content).read_text(encoding="utf-8-sig", errors="replace")
+        note = (office.make_word if kind == ".docx" else office.make_excel)(target, content) or ""
+    else:
+        target.write_text(content, encoding="utf-8")
+    return f"Made {_give(target)}.{note} The user sees it under your answer, so don't repeat its contents."
 
 
 def make_dashboard(title: str, data: str, charts: str = "") -> str:
@@ -1260,6 +1238,55 @@ def edit_picture(path: str, rotate: float = 0, crop: str = "", width: int = 0, h
     return f"Made {_give(target)}, {image.width} by {image.height} pixels. The user sees it under your answer."
 
 
+def _edit_copy(path, kinds):
+    """(file to read, file to write) for a change: the user's file stays as it is, and one answer makes one edited copy."""
+    source = _inside(path)
+    if source.suffix.lower() not in kinds:
+        raise ValueError(f"this only changes {' and '.join(kinds)} files. For an older kind, read it and make a new one with make_file")
+    if not source.is_file():
+        raise ValueError(f"{path} isn't there. Files the user sent are in attached/; files you made are in made/")
+    if source in EDITED.values() or source.relative_to(WORKSPACE.resolve()).as_posix() in GIVEN:
+        return source, source
+    if source in EDITED:
+        return EDITED[source], EDITED[source]
+    stem = re.sub(r"-edited(-\d+)?$", "", source.stem)
+    return source, _free(_inside("made") / f"{stem}-edited{source.suffix.lower()}")
+
+
+def edit_word(path: str, old_text: str = "", new_text: str = "") -> str:
+    """Change a Word file and show the user the edited copy; the original stays as it is, and so does the formatting. Call
+    it once for each change, with the same path.
+
+    Args:
+        path: The file's path inside the workspace, such as "attached/letter.docx".
+        old_text: The words to replace, copied exactly from the file, from one paragraph or one table cell. Leave it empty
+            to add new_text at the end.
+        new_text: What to put there instead; more lines become more paragraphs. Leave it empty to delete old_text.
+    """
+    import office
+    source, target = _edit_copy(path, (".docx",))
+    done = office.change_word(source, target, str(old_text), str(new_text))
+    EDITED[_inside(path)] = target
+    return f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+
+
+def edit_excel(path: str, changes: str, sheet: str = "") -> str:
+    """Change an Excel file and show the user the edited copy; the original stays as it is, and so do its looks and
+    formulas. The cells' letters and numbers are in the file's text, or use read_file to see them.
+
+    Args:
+        path: The file's path inside the workspace, such as "attached/budget.xlsx".
+        changes: One change on each line: "B2 = 45", "C9 = =SUM(C2:C8)", "add row: Nails, 4, $2.50" (at the end),
+            "insert row 5: Nails, 4, $2.50", "delete row 7" or "add sheet: March".
+        sheet: The sheet's name. Leave it empty for the first one.
+    """
+    import office
+    source, target = _edit_copy(path, (".xlsx", ".xlsm"))
+    done = office.change_excel(source, target, changes, str(sheet or ""))
+    EDITED[_inside(path)] = target
+    return f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+
+
 def lend(names):
     """Copy the files sent with a message into the workspace, so Gizmo edits copies and never the user's originals."""
     import shutil
@@ -1291,6 +1318,7 @@ def hand_over(text=""):
     if not GIVEN:
         found_in(text)
     paths, GIVEN[:] = list(GIVEN), []
+    EDITED.clear()
     if paths:
         LAST[:] = paths[-6:]
     if APP:
@@ -1386,7 +1414,8 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
            r"write|create|make|run|command|terminal|install|compile|debug|fix|edit|files?)\b",
            ["list_files", "read_file", "edit_file", "write_file", "run_command", "show_file", "make_file"]),
           (r"\b(diagrams?|flow ?charts?|charts?|graphs?|plot|mind ?maps?|timelines?|org chart|draw|drawing|sketch|"
-           r"illustrat\w*|image|picture|svg|icon|logo|tables?|csv|spreadsheet|documents?|report|page|dashboard|"
+           r"illustrat\w*|image|picture|svg|icon|logo|tables?|csv|spread ?sheets?|documents?|report|page|dashboard|excel|xlsx|docx|workbook|"
+           r"word (doc\w*|file|version)|(in|to|as|for|into|microsoft|ms) word|letter|resume|cover letter|invoice|budget|"
            r"artifacts?|mock ?up|game|quiz|calculator|visuali[sz]e|export|download|show me|give me)\b", ["make_file", "show_file"]),
           (r"\b(dash ?boards?|analytics?|analy[sz]\w*|kpis?|metrics?|trends?|track\w*|compare|breakdown|stats|statistics)\b",
            ["make_dashboard", "list_files"]),
@@ -1414,6 +1443,14 @@ def tools_for(text):
         names |= {"read_file", "edit_file", "make_file", "show_file"}
         if any(Path(n).suffix.lower() in (".dash", ".csv", ".json") for n in here):
             names |= {"make_dashboard"}
+    office = {Path(n).suffix.lower() for n in here} | set(re.findall(r"\.(?:docx|xls[xm])\b", text.lower()))
+    if office & {".docx", ".xlsx", ".xlsm"} and re.search(
+            r"\b(edit\w*|chang\w*|fix\w*|rewrit\w*|revis\w*|improv\w*|correct\w*|translat\w*|shorten|proofread|updat\w*|add\w*|remov\w*|"
+            r"delet\w*|replac\w*|clean|sort|rename|instead|put|set|fill\w*|insert\w*|make|write|rais\w*|lower\w*|increas\w*|decreas\w*|"
+            r"mark|swap|sign|undo|total\w*|calculat\w*|formulas?|column|row|cell|should (be|say))\b", text, re.I):
+        names |= {"read_file", "make_file"} | ({"edit_word"} if ".docx" in office else set()) | ({"edit_excel"} if office & {".xlsx", ".xlsm"} else set())
+        if {Path(n).suffix.lower() for n in here} <= OFFICE and not SETTINGS.get("agent"):
+            names -= {"edit_file", "write_file", "run_command"}  # these can't change such a file, and a small model would try
     if any(Path(n).suffix.lower() in PICTURES for n in here) and re.search(
             r"\b(edit\w*|chang\w*|crop\w*|rotat\w*|turn|flip|mirror|resi[sz]e|bigger|smaller|larger|shrink|scale|bright\w*|"
             r"dark\w*|light\w*|contrast|gr[ae]y\w*|black and white|convert|png|jpe?g|webp|cut|trim|upside)\b", text, re.I):
@@ -1441,7 +1478,8 @@ def tools_for(text):
 
 
 TOOLS = ([get_weather, get_stocks, get_news, get_games, web_search, read_webpage, search_knowledge, use_skill,
-          list_files, read_file, edit_file, write_file, make_file, make_dashboard, show_file, edit_picture, run_command,
+          list_files, read_file, edit_file, write_file, make_file, make_dashboard, show_file, edit_picture,
+          edit_word, edit_excel, run_command,
           learn_lesson, save_skill]
          + ([drive] if SETTINGS.get("car") else []))
 

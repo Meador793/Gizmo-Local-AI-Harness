@@ -288,7 +288,7 @@ def main():
     threading.Thread(target=connect, daemon=True).start()
     # Reading instructions is most of the wait on a computer without a strong graphics card, so plain talk gets the short
     # ones, and the long ones come along only with the tools they're about.
-    system = SYSTEM + ("\nWhen asked, you can also make diagrams, web pages, documents, tables, live dashboards and edited "
+    system = SYSTEM + ("\nWhen asked, you can also make diagrams, web pages, documents, Word and Excel files, tables, live dashboards and edited "
                        "copies of pictures, and look things up.")
     with_tools = (f"\nYou can build things in the workspace folder ({skills.WORKSPACE}) with list_files, read_file, "
                        "edit_file (small changes), write_file (new or whole files) and run_command, and use tools from the user's MCP servers. Work step by step, check "
@@ -302,7 +302,7 @@ def main():
                        "steps with save_skill."
                        "\nYou can answer with more than words. make_file shows the user a diagram or chart (Mermaid), a "
                        "drawing (SVG), a working web page, a document or a table, right in the conversation; make_dashboard "
-                       "turns numbers into a live dashboard; edit_picture gives back an edited copy of a picture. Files the user sends are copied to attached/: change the "
+                       "turns numbers into a live dashboard; edit_picture gives back an edited copy of a picture. make_file also makes Word (.docx) and Excel (.xlsx) files, and edit_word and edit_excel change them. Files the user sends are copied to attached/: change the "
                        "copy there, and the user gets the new version. You can't make photos."
                        "\nWhen a tool would help, use it right away. Never ask whether you should search or look something up.")
     if skills.APP and not skills.SETTINGS.get("speak"):  # symbols would be read out loud

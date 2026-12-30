@@ -212,6 +212,14 @@ const tag = await given('tasks.csv').locator('.tag').evaluateAll(t => t.map(x =>
 if (new Set(tag).size !== 4 || tag.length !== 6) throw Error('categories not colored: ' + tag);
 if (!(await given('tasks.csv').locator('td').first().textContent()).startsWith('Paint, wall')) throw Error('csv quotes');
 if (await p.evaluate(() => navigator.clipboard.readText()) !== '# Notes\nHello') throw Error('text not copied');
+// Word and Excel files show what's in them, and save as the real file
+await given('Letter.docx').locator('td:has-text("$900")').waitFor();
+if ((await given('Budget.xlsx').locator('h3').allTextContents()).join() !== 'Costs,Notes') throw Error('excel sheets');
+if (!/open the file in Excel/.test(await given('Budget.xlsx').textContent())) throw Error('formula note');
+const [office] = await Promise.all([p.waitForEvent('download'), given('Budget.xlsx').locator('button', {hasText: 'Save'}).click()]);
+await office.saveAs(A + '/Budget.xlsx');
+if (office.suggestedFilename() !== 'Budget.xlsx' || fs.readFileSync(A + '/Budget.xlsx').subarray(0, 2).toString() !== 'PK') throw Error('excel file saved wrong');
+if (process.env.GIZMO_TEST_SHOT) { await given('Letter.docx').scrollIntoViewIfNeeded(); await p.screenshot({path: process.env.GIZMO_TEST_SHOT + 'office.png'}); }
 // the page works, but it's sealed off from Gizmo, this window, its key and the internet
 const box = await (await given('page.html').locator('iframe').elementHandle()).contentFrame();
 await box.click('button');

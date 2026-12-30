@@ -447,6 +447,101 @@ class ReadingOfficeFiles(unittest.TestCase):
             self.assertTrue(all(kinds.search("a" + kind) for kind in offered.split(",")))
 
 
+class MakingOfficeFiles(unittest.TestCase):
+    def setUp(self):
+        import office
+        self.office, self.real = office, skills.WORKSPACE
+        skills.WORKSPACE = Path(tempfile.mkdtemp())
+        (skills.WORKSPACE / "attached").mkdir()
+        for left in (skills.GIVEN, skills.EDITED, skills.LAST, skills.ATTACHED):
+            left.clear()
+
+    def tearDown(self):
+        shutil.rmtree(skills.WORKSPACE, ignore_errors=True)
+        skills.WORKSPACE = self.real
+        skills.GIVEN.clear()
+        skills.LAST.clear()
+
+    def text(self, path):
+        return self.office.read(skills.WORKSPACE / path)
+
+    def test_a_word_file(self):
+        import docx
+        skills.make_file("Letter.docx", "# Offer\n\nDear **Sam**, the same pay.\n\n| Item | Pay |\n|---|---|\n| Base | $900 |\n\n1. Sign\n2. Send\n\nThen\n\n1. Rest")
+        self.assertIn("| Base | $900 |", self.text("made/Letter.docx"))
+        made = docx.Document(skills.WORKSPACE / "made/Letter.docx")
+        self.assertEqual([r.text for r in made.paragraphs[1].runs if r.bold], ["Sam"])
+        lists = [p._p.pPr.numPr.numId.val for p in made.paragraphs if p.style.name == "List Number"]
+        self.assertTrue(lists[0] == lists[1] != lists[2])  # the second list starts at 1 again
+        skills.hand_over()
+        skills.edit_word("made/Letter.docx", "Sam", "Priya")
+        skills.edit_word("made/Letter.docx", "| Base".strip("| "), "Salary")
+        skills.edit_word("made/Letter.docx", "", "## More\n\nWelcome.")
+        self.assertEqual(skills.GIVEN, ["made/Letter-edited.docx"])  # three changes, one copy
+        after = self.text("made/Letter-edited.docx")
+        for part in ("Dear Priya, the same pay.", "| Salary | $900 |", "## More\n\nWelcome."):
+            self.assertIn(part, after)
+        self.assertIn("Dear Sam", self.text("made/Letter.docx"))  # the first one stays as it was
+        with self.assertRaisesRegex(ValueError, "isn't in the document"):
+            skills.edit_word("made/Letter.docx", "nowhere to be found", "x")
+
+    def test_words_keep_their_looks(self):
+        import docx
+        doc = docx.Document()
+        p = doc.add_paragraph("Rent is ")
+        p.add_run("$1").bold = True
+        p.add_run(",480 for Sam’s flat")
+        doc.sections[0].header.paragraphs[0].text = "Sam"
+        doc.save(skills.WORKSPACE / "attached/l.docx")
+        skills.edit_word("attached/l.docx", "$1,480 for Sam's", "$1,500 for Ana's\nA new line")
+        after = docx.Document(skills.WORKSPACE / "made/l-edited.docx")
+        self.assertEqual([(r.text, r.bold) for r in after.paragraphs[0].runs][1], ("$1,500 for Ana's", True))
+        self.assertEqual(after.paragraphs[1].text, "A new line")
+
+    def test_an_excel_file(self):
+        import openpyxl
+        skills.make_file("Plan.xlsx", '## Sheet: Costs\nItem,Qty,Price,Total\nNails,4,$2.50,=B2*C2\nBoards,10,"$1,200",=B3*C3\nTotal,,,=SUM(D2:D3)\n'
+                                      "## Sheet: Codes\nCode,Share\n00123,5%")
+        book = openpyxl.load_workbook(skills.WORKSPACE / "made/Plan.xlsx")
+        self.assertEqual([book["Costs"][c].value for c in ("B2", "C3", "D4")], [4, 1200, "=SUM(D2:D3)"])
+        self.assertIn("$", book["Costs"]["D4"].number_format)
+        self.assertEqual([book["Codes"][c].value for c in ("A2", "B2")], ["00123", 0.05])
+        skills.hand_over()
+        said = skills.edit_excel("made/Plan.xlsx", "B2 = 6\nadd row: Paint, 3, $20\ninsert row 2: Glue, 1, $4\ndelete row 4")
+        self.assertIn("B2: 4 → 6", said)
+        page = openpyxl.load_workbook(skills.WORKSPACE / "made/Plan-edited.xlsx")["Costs"]
+        self.assertEqual([[c.value for c in r] for r in page], [
+            ["Item", "Qty", "Price", "Total"], ["Glue", 1, 4, "=B2*C2"], ["Nails", 6, 2.5, "=B3*C3"], ["Paint", 3, 20, "=B4*C4"],
+            ["Total", None, None, "=SUM(D3:D4)"]])
+        self.assertIn("2,Glue,1,4", skills.read_file("made/Plan-edited.xlsx"))
+        with self.assertRaisesRegex(ValueError, "Nothing was changed"):
+            skills.edit_excel("made/Plan.xlsx", "A1 = Thing\nmake it nicer")
+        self.assertEqual(openpyxl.load_workbook(skills.WORKSPACE / "made/Plan-edited.xlsx")["Costs"]["A1"].value, "Item")
+
+    def test_formulas_that_reach_outside_stay_text(self):
+        import openpyxl
+        said = skills.make_file("x.xlsx", "a,b\n=cmd|'/c calc'!A0,\"=WEBSERVICE(\"\"http://x\"\")\"")
+        self.assertIn("for safety", said)
+        page = openpyxl.load_workbook(skills.WORKSPACE / "made/x.xlsx").active
+        self.assertEqual([c.data_type for c in page[2]], ["s", "s"])
+        skills.edit_excel("made/x.xlsx", 'A1 = =HYPERLINK("http://x")')
+        self.assertEqual(openpyxl.load_workbook(skills.WORKSPACE / "made/x.xlsx").active["A1"].data_type, "s")
+
+    def test_the_right_tools(self):
+        names = lambda text: {f.__name__ for f in skills.tools_for(text)}
+        for text in ("make me an excel budget", "write a resume as a word document", "turn this into a spreadsheet"):
+            self.assertIn("make_file", names(text), text)
+        self.assertFalse({"edit_word", "edit_excel"} & names("add 2 and 3"))
+        skills.LAST[:] = ["made/a.xlsx"]
+        found = names("change the rent to 1500")
+        self.assertIn("edit_excel", found)
+        self.assertFalse({"edit_word", "edit_file"} & found)
+        self.assertIn("edit_word", names("fix the date in attached/letter.docx"))
+        for bad in ("../settings.json", "attached/none.docx"):
+            with self.assertRaises(ValueError):
+                skills.edit_word(bad, "a", "b")
+
+
 class OfflineWikipedia(unittest.TestCase):
     def setUp(self):
         import refs

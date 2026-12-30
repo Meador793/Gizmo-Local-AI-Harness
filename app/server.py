@@ -357,6 +357,12 @@ class Handler(BaseHTTPRequestHandler):
             f, _ = self.workspace_file(query)
             if not f:
                 return self.send(404, {"error": "That file isn't there any more."})
+            if "text" in query:  # what's in a Word or Excel file, to show it
+                import office
+                try:
+                    return self.send(200, office.read(f).encode(), "text/plain; charset=utf-8")
+                except Exception:  # damaged, or locked with a password
+                    return self.send(422, {"error": "This file can't be shown here. Save it to open it."})
             return self.send(200, f.read_bytes(), "application/octet-stream")  # never run as a page of Gizmo's own
         if path == "/api/ping":
             return self.send(200, {"ok": True})

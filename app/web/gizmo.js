@@ -116,7 +116,7 @@ function csvRows(text) {
 const cards = {};
 const DOING = {web_search: 'Searching the web…', read_webpage: 'Reading a web page…', get_news: 'Checking the news…', get_weather: 'Checking the weather…',
   get_stocks: 'Checking stock prices…', get_games: 'Checking the games…', search_knowledge: 'Looking in your files…', read_file: 'Reading a file…',
-  write_file: 'Writing a file…', edit_file: 'Editing a file…', run_command: 'Running a command…', make_file: 'Making a file…', make_dashboard: 'Making a dashboard…'};
+  write_file: 'Writing a file…', edit_file: 'Editing a file…', run_command: 'Running a command…', make_file: 'Making a file…', edit_word: 'Changing the Word file…', edit_excel: 'Changing the Excel file…', make_dashboard: 'Making a dashboard…'};
 const tools = {};
 function toolCard(ev) {  // tools work quietly: the status line says what's going on, and a box appears only to ask for permission
   const t = tools[ev.id] = {...tools[ev.id], ...ev};
@@ -369,6 +369,20 @@ async function fileCard({path, size: bytes}) {
       if (kind === 'md') rich(box, all); else box.append(table(csvRows(all)));
       view.append(box); down();
       copyText();
+    } else if (kind === 'docx' || kind === 'xlsx' || kind === 'xlsm') {
+      button('Save', () => saveAs(blob, name));  // first, so a file that can't be shown can still be saved
+      const got = await fetch('/api/file?text=1&path=' + encodeURIComponent(path), {headers: {'X-Gizmo': KEY}});
+      if (!got.ok) throw new Error((await got.json()).error);
+      const box = el('div', 'doc'), all = await got.text();
+      if (kind === 'docx') rich(box, all);
+      else for (const part of all.split(/^(?=## Sheet: )/m)) {
+        const cut = part.indexOf('\n'), rows = cut < 0 ? [] : csvRows(part.slice(cut + 1));
+        box.append(el('h3', '', part.slice(10, cut < 0 ? undefined : cut)), ...(rows.length ? [table(rows.slice(0, 301))] : []));
+        if (rows.length > 301) box.append(el('p', '', `${rows.length - 301} more rows are in the file.`));
+      }
+      view.append(box); down();
+      if (/(^|,|")=/m.test(all) && kind !== 'docx') problem('Formulas show their results when you open the file in Excel.');
+      return;
     } else if (/^(txt|json|ics|srt|py|js|css|ts|xml|yml|yaml|log|ps1|sh|bat|java|c|cpp|cs|go|rs|sql)$/.test(kind)) {
       const all = await text(), pre = document.createElement('pre');
       pre.textContent = all.length > 20000 ? all.slice(0, 20000) + '\n… Save the file to see the rest.' : all;

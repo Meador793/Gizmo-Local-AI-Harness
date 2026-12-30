@@ -50,6 +50,13 @@ fetch(BASE+'/api/ping').then(()=>got.net='reached').catch(()=>got.net='blocked')
             {"kind": "line", "how": "", "value": "Sales", "by": "Date", "per": "Region"}, {"kind": "bar", "how": "", "value": "Sales", "by": "Product"},
             {"kind": "pie", "how": "", "value": "Units", "by": "Region"}, {"kind": "line", "how": "average", "value": "Units", "by": "Date"}]})
         base = "'http://127.0.0.1:%d'" % json.loads(Path(".server.json").read_text())["port"]
+        import sys
+        sys.path.insert(0, ".")  # started in the app folder
+        import office
+        office.make_word(made / "Letter.docx", "# Job offer\n\nDear **Sam**\n\n| Item | Pay |\n|---|---|\n| Base | $900 |")
+        office.make_excel(made / "Budget.xlsx", "## Sheet: Costs\nItem,Price\nNails,$2.50\nTotal,=SUM(B2:B2)\n## Sheet: Notes\nNote\nHi")
+        for name in ("Letter.docx", "Budget.xlsx"):
+            print("@@file " + json.dumps({"path": f"made/{name}", "size": 9}), flush=True)
         for name, text in files.items():
             (made / name).write_text(text.replace("BASE", base))
             print("@@file " + json.dumps({"path": f"made/{name}", "size": len(text)}), flush=True)
