@@ -459,7 +459,7 @@ def main():
         A brain that sees gets the pictures themselves (one step, and it sees every detail); otherwise they're read
         into words first by a model that can see. Later turns keep the words, not the pictures."""
         names, skills.ATTACHED[:] = list(skills.ATTACHED), []  # they belong to this message only
-        if skills.LAST:  # said here, not in Gizmo's own words, or a small model learns to write it instead of doing it
+        if skills.LAST and not names:  # said here, not in Gizmo's own words, or a small model learns to write it instead of doing it
             text += f"\n\n[Files shown with your last answer: {', '.join(skills.LAST)}]"
         if not names:
             return text, []
@@ -477,7 +477,7 @@ def main():
     def reply(text):
         import refs
         asked, sent = text, bool(skills.ATTACHED)
-        checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked))) and not skills.skills_for(asked)
+        checked = skills.APP and not sent and not skills.due_tool(asked) and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked))) and not skills.skills_for(asked)
         sources, library = [], list
         if checked:
             print("Reading sources to check this against…", flush=True)
@@ -501,15 +501,20 @@ def main():
         if skills.use_skill in extra.get("tools", ()):
             hint += ("\n[Before a task one of these skills covers, read it with use_skill, then follow it:\n"
                      + "\n".join(f"- {name}: {desc[:300]}" for name, desc in skills.skills_for(asked)) + "]")
+        due = skills.DUE if skills.DUE in {f.__name__ for f in extra.get("tools", ())} else ""
+        if due:
+            hint += (f"\n[The user wants a file. Call {due} for it now; nothing is made or changed until you do."
+                     + (" For a whole new version, such as a translation, use make_file instead." if due != "make_file" else "") + "]")
         messages = [{"role": "system", "content": prompt}, *before,
                     {"role": "user", "content": text + (f"\n\n{hint}" if hint else ""), **({"images": pictures} if pictures else {})}]
         said, worked, done = [], 0, None
-        building = any(f in extra.get("tools", ()) for f in (skills.write_file, skills.run_command))
+        building = any(f in extra.get("tools", ()) for f in (skills.write_file, skills.run_command, skills.edit_word, skills.edit_excel))
         steps = 50 if agent else 25 if building else 5  # building takes many steps; a question must not hold up the next one
         for step in range(steps):  # tool calls, then the answer
             if step == steps - 1 and not building:
                 extra.pop("tools", None)  # enough looked up: answer now
                 messages.append({"role": "user", "content": "[Answer now with what you found. If you didn't find it, say so.]"})
+            hold = bool(due) and step == 0  # a small model may say it changed the file without doing it: don't show that
             calls, parts = [], []
             last = messages[-1]
             extra["options"] = room(messages, extra.get("tools", ()))
@@ -521,6 +526,8 @@ def main():
 
                 def send(visible):
                     nonlocal shown
+                    if hold:
+                        return
                     new, shown = visible[len(shown):], visible
                     if new:
                         parts.append(new)
@@ -567,6 +574,10 @@ def main():
                     del said[before_step:]  # this answer starts over; earlier steps and the question stay
                     calls.clear()
                     parts.clear()
+            if not calls and hold:
+                print(f"Asking again: {due} was not called.")
+                messages.append({"role": "user", "content": f"[No file was made or changed yet. Call {due} now. If you can't, tell the user why.]"})
+                continue
             if not calls:
                 break
             messages.append({"role": "assistant", "content": "".join(parts), "tool_calls": calls})

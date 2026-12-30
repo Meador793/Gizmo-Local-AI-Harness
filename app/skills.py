@@ -1095,7 +1095,7 @@ def make_file(name: str, content: str) -> str:
     """Make a new file and show it to the user in the conversation. Use it for anything better seen than told:
     a diagram or chart (name.mmd, in Mermaid), a drawing (name.svg), a web page, game or small app
     (name.html, everything in one file, no internet), a document (name.md or name.txt), a table (name.csv), a Word file (name.docx, written
-    in Markdown), an Excel file (name.xlsx, written as CSV; formulas such as =SUM(B2:B9) work, and a line
+    in Markdown), an Excel file (name.xlsx, written as CSV; use formulas for totals, such as =SUM(B2:B9), and a line
     "## Sheet: Name" starts another sheet). To change a Word or Excel file, use edit_word or edit_excel instead.
     Use color to show which things belong together. In a Mermaid flowchart, add a color to each box by its group, such as
     A[Plan]:::blue --> B[Build]:::green; the colors are blue, green, orange, purple, red, teal, pink and gray. In a
@@ -1276,7 +1276,8 @@ def edit_excel(path: str, changes: str, sheet: str = "") -> str:
 
     Args:
         path: The file's path inside the workspace, such as "attached/budget.xlsx".
-        changes: One change on each line: "B2 = 45", "C9 = =SUM(C2:C8)", "add row: Nails, 4, $2.50" (at the end),
+        changes: One change on each line: "B2 = 45", "C9 = =SUM(C2:C8)", "add row: Nails, 4, $2.50" (at the end; one
+            value for each column, in their order, and nothing between two commas for an empty cell),
             "insert row 5: Nails, 4, $2.50", "delete row 7" or "add sheet: March".
         sheet: The sheet's name. Leave it empty for the first one.
     """
@@ -1425,31 +1426,56 @@ TOPICS = [(r"weather|temperature|forecast|rain|snow|sunny|cloudy|wind|humid|umbr
            r"forgot|actually|prefer|from now on|skill)\b", ["learn_lesson", "save_skill"])]
 
 
+CHANGE = re.compile(
+    r"\b(edit\w*|chang\w*|fix\w*|rewrit\w*|revis\w*|improv\w*|correct\w*|translat\w*|shorten|proofread|updat\w*|add\w*|remov\w*|"
+    r"delet\w*|replac\w*|clean|sort|rename|instead|put|set|fill\w*|insert\w*|make|write|give|rais\w*|lower\w*|increas\w*|decreas\w*|"
+    r"mark|swap|sign|undo|total\w*|calculat\w*|formulas?|column|row|cell|should (be|say))\b", re.I)
+QUESTION = re.compile(r"\W*(what|which|who|when|where|why|how|is|are|was|were|does|do|did|should|summari[sz]e|explain|tell me|read)\b", re.I)
+NEW_FILE = re.compile(r"\b(make|create|write|build|draft|generate|give me|turn|convert|put|save|export)\b.*"
+                      r"\b(excel|xlsx|spread ?sheet|workbook|docx|word (doc\w*|file)|(in|to|as|for|into|microsoft|ms) word)\b", re.I | re.S)
+
+
+def _office_here(text):
+    """The kinds of Word and Excel files a message may be about: sent with it, shown with the last answer, or named in it."""
+    return ({Path(n).suffix.lower() for n in ATTACHED or LAST} | set(re.findall(r"\.(?:docx|xls[xm])\b", text.lower()))) & {".docx", ".xlsx", ".xlsm"}
+
+
+def due_tool(text):
+    """The tool a clear request for a Word or Excel file needs, or "": a small model may answer as if it had done it."""
+    if QUESTION.match(text):
+        return ""
+    if NEW_FILE.search(text) and (not _office_here(text) or re.search(r"\b(an?|new|another)\b", text, re.I) and not ATTACHED):
+        return "make_file"
+    office = _office_here(text)
+    return "" if not office or not CHANGE.search(text) else "edit_word" if ".docx" in office else "edit_excel"
+
+
 def tools_for(text):
     """Only the tools a message is about: a small model given every tool calls them at random."""
     import mcp_host
-    global ASKED, FAILED, WEB_READ
-    ASKED, FAILED, WEB_READ = text, False, False
+    global ASKED, FAILED, WEB_READ, DUE
+    ASKED, FAILED, WEB_READ, DUE = text, False, False, ""
     FOUND.clear()
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
         names |= {"list_files", "read_file", "edit_file", "write_file", "run_command", "make_file", "show_file"}
     if any(Path(n).suffix.lower() in PICTURES for n in ATTACHED) and re.search(r"\b(where|which|what|identify|name|guess|locat\w*)\b", text, re.I):
         names |= {"web_search", "read_webpage"}  # to check a guess about a picture
-    here = ATTACHED + LAST  # files sent with this message or shown with the last answer: it may be about changing them
+    here = ATTACHED or LAST  # files sent with this message, or else shown with the last answer: it may be about changing them
     if here and re.search(r"\b(edit\w*|chang\w*|fix|rewrite|revise|improve|correct|translat\w*|convert|shorten|proofread|"
                           r"update|add|remove|delete|replace|clean|sort|format|rename|bigger|smaller|version|redo|instead)\b",
                           text, re.I):
         names |= {"read_file", "edit_file", "make_file", "show_file"}
         if any(Path(n).suffix.lower() in (".dash", ".csv", ".json") for n in here):
             names |= {"make_dashboard"}
-    office = {Path(n).suffix.lower() for n in here} | set(re.findall(r"\.(?:docx|xls[xm])\b", text.lower()))
-    if office & {".docx", ".xlsx", ".xlsm"} and re.search(
-            r"\b(edit\w*|chang\w*|fix\w*|rewrit\w*|revis\w*|improv\w*|correct\w*|translat\w*|shorten|proofread|updat\w*|add\w*|remov\w*|"
-            r"delet\w*|replac\w*|clean|sort|rename|instead|put|set|fill\w*|insert\w*|make|write|rais\w*|lower\w*|increas\w*|decreas\w*|"
-            r"mark|swap|sign|undo|total\w*|calculat\w*|formulas?|column|row|cell|should (be|say))\b", text, re.I):
-        names |= {"read_file", "make_file"} | ({"edit_word"} if ".docx" in office else set()) | ({"edit_excel"} if office & {".xlsx", ".xlsm"} else set())
-        if {Path(n).suffix.lower() for n in here} <= OFFICE and not SETTINGS.get("agent"):
+    DUE = due_tool(text)
+    office = _office_here(text)
+    if DUE:
+        names |= {DUE, "make_file", "read_file"}
+    if office:  # also for a question about one: the answer may need a cell looked up
+        names |= {"read_file"} | ({"edit_word"} if ".docx" in office and CHANGE.search(text) else set()) \
+            | ({"edit_excel"} if office & {".xlsx", ".xlsm"} and CHANGE.search(text) else set())
+        if {Path(n).suffix.lower() for n in here} <= OFFICE and CHANGE.search(text) and not SETTINGS.get("agent"):
             names -= {"edit_file", "write_file", "run_command"}  # these can't change such a file, and a small model would try
     if any(Path(n).suffix.lower() in PICTURES for n in here) and re.search(
             r"\b(edit\w*|chang\w*|crop\w*|rotat\w*|turn|flip|mirror|resi[sz]e|bigger|smaller|larger|shrink|scale|bright\w*|"
@@ -1489,6 +1515,7 @@ WEB_TOOLS = ("get_weather", "get_stocks", "get_news", "get_games", "web_search",
 
 CORRECTION = TOPICS[-1][0]
 FOUND = []  # in this turn: what web_search turned up
+DUE = ""  # in this turn: the tool that a clear request for a Word or Excel file needs
 FAILED = WEB_READ = False  # in this turn: a tool failed; something from the internet was read
 
 

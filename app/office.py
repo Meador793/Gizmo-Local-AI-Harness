@@ -187,6 +187,12 @@ def make_word(target, text):
     doc.save(str(target))
 
 
+def _clean(text):
+    """A cell without Markdown's marks: small models put them in tables out of habit."""
+    text = str(text).strip()
+    return text if text.startswith("=") else re.sub(r"(\*\*|__|`)(.+?)\1", r"\2", text).strip()
+
+
 def _value(text):
     """(what goes in the cell, its number format or None). Money, percentages and dates become real ones."""
     text = str(text).strip()
@@ -231,7 +237,7 @@ def make_excel(target, text):
     import openpyxl
     from openpyxl.styles import Font
     from openpyxl.utils import get_column_letter
-    book, blocked = openpyxl.Workbook(), False
+    book, blocked, notes = openpyxl.Workbook(), False, []
     book.remove(book.active)
     pieces = re.split(r"^#+\s*(?:Sheet:?\s*)?(.+?)\s*$", text.strip(), flags=re.M)
     sheets = ([("Sheet1", pieces[0])] if pieces[0].strip() else []) + list(zip(pieces[1::2], pieces[2::2]))
@@ -248,7 +254,8 @@ def make_excel(target, text):
         sheet = book.create_sheet(re.sub(r"[\[\]:*?/\\']", " ", name).strip()[:31] or "Sheet")
         for r, row in enumerate(rows, 1):
             for c, value in enumerate(row, 1):
-                blocked |= _put(sheet.cell(r, c), value)
+                blocked |= _put(sheet.cell(r, c), _clean(value))
+        notes.append(_totals(sheet))
         for line in sheet.iter_rows():
             for cell in line:  # a sum of money shows as money, as it does when typed into Excel
                 if cell.data_type == "f" and not re.search(r"\b(COUNT|RANK|MATCH)", cell.value, re.I):
@@ -262,7 +269,30 @@ def make_excel(target, text):
             longest = max((len(row[c - 1]) for row in rows if len(row) >= c and not row[c - 1].startswith("=")), default=0)
             sheet.column_dimensions[get_column_letter(c)].width = min(60, max(10, longest + 2))
     book.save(target)
-    return BLOCKED if blocked else ""
+    return "".join(notes) + (BLOCKED if blocked else "")
+
+
+TOTAL = re.compile(r"(grand )?totals?\b", re.I)
+
+
+def _totals(sheet):
+    """A total typed as a number becomes a real sum, so it follows later changes. One that doesn't add up is reported back."""
+    from openpyxl.utils import get_column_letter
+    last = sheet.max_row
+    if last < 4 or not any(isinstance(c.value, str) and TOTAL.match(c.value) for c in sheet[last]):
+        return ""
+    wrong = []
+    for cell in sheet[last]:
+        above = [sheet.cell(r, cell.column).value for r in range(2, last)]
+        numbers = [v for v in above if isinstance(v, (int, float))]
+        if not isinstance(cell.value, (int, float)) or len(numbers) < 2 or any(isinstance(v, str) and v.startswith("=") for v in above):
+            continue
+        letter = get_column_letter(cell.column)
+        if abs(sum(numbers) - cell.value) < .005:
+            cell.value = f"=SUM({letter}2:{letter}{last - 1})"
+        else:
+            wrong.append(f" Check {cell.coordinate}: it says {cell.value}, but the numbers above it add up to {round(sum(numbers), 2)}.")
+    return "".join(wrong)
 
 
 # ---------- changing Word files ----------
@@ -457,6 +487,12 @@ def _fill(sheet, row, values, like):
     return blocked
 
 
+def _named(sheet, row):
+    """A row read back under its column names, so the model sees when a value landed in the wrong one."""
+    pairs = [f"{h.value}: {_shown(c.value)}" for h, c in zip(sheet[1], sheet[row]) if h.value is not None and c.value is not None]
+    return f" ({', '.join(pairs)[:300]}; if a value is under the wrong name, fix it now)" if pairs and row > 1 else ""
+
+
 def change_excel(source, target, changes, sheet=""):
     import openpyxl
     from openpyxl.formula.tokenizer import TokenizerError
@@ -474,30 +510,30 @@ def change_excel(source, target, changes, sheet=""):
         if not line:
             continue
         try:
-            row = lambda text: next(csv.reader([text.strip()], skipinitialspace=True), [])
+            row = lambda text: [_clean(v) for v in next(csv.reader([text.strip().strip('|')], delimiter="|" if text.count("|") > text.count(",") else ",", skipinitialspace=True), [])]
             if m := re.fullmatch(r"\$?([A-Za-z]{1,3})\$?(\d+)\s*(?:=|:|->|→)\s*(.*)", line):
                 cell = page[m[1].upper() + m[2]]
                 if type(cell).__name__ == "MergedCell":
                     raise ValueError("that cell is part of a merged one; change its top left cell")
                 was, value = cell.value, m[3].strip()
-                blocked |= _put(cell, value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value)
+                blocked |= _put(cell, _clean(value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value))
                 said.append(f"{cell.coordinate}: {_shown(was) if was is not None else '(empty)'} → {_shown(cell.value) if cell.value is not None else '(empty)'}")
             elif m := re.fullmatch(r"add row\s*[:=]?\s*(.+)", line, re.I):
                 last = max((c.row for r in page.iter_rows() for c in r if c.value is not None), default=0)
                 at = last + 1
-                if last > 2 and any(isinstance(c.value, str) and re.match(r"(grand |sub ?)?totals?\b", c.value, re.I) for c in page[last]):
+                if last > 2 and any(isinstance(c.value, str) and TOTAL.match(c.value) for c in page[last]):
                     try:
                         _shift(book, page, last, 1)  # above the total, where it counts
                         at = last
                     except ValueError:
                         pass
                 blocked |= _fill(page, at, row(m[1]), at - 1 if at > 2 else 0)
-                said.append(f"new row {at}" + (", above the total" if at == last else ""))
+                said.append(f"new row {at}" + (", above the total" if at == last else "") + _named(page, at))
             elif m := re.fullmatch(r"insert row\s+(\d+)\s*[:=]\s*(.+)", line, re.I):
                 at = int(m[1])
                 _shift(book, page, at, 1)
                 blocked |= _fill(page, at, row(m[2]), at - 1 if at > 2 else at + 1)
-                said.append(f"new row {at}")
+                said.append(f"new row {at}" + _named(page, at))
             elif m := re.fullmatch(r"(?:delete|remove) row\s+(\d+)", line, re.I):
                 _shift(book, page, int(m[1]), -1)
                 said.append(f"row {m[1]} deleted")

@@ -527,6 +527,13 @@ class MakingOfficeFiles(unittest.TestCase):
         skills.edit_excel("made/x.xlsx", 'A1 = =HYPERLINK("http://x")')
         self.assertEqual(openpyxl.load_workbook(skills.WORKSPACE / "made/x.xlsx").active["A1"].data_type, "s")
 
+    def test_what_small_models_get_wrong(self):
+        """Real misses by a 4B model: Markdown in cells, a typed total, a value in the wrong column."""
+        skills.make_file("p.xlsx", "## Sheet: P\n\n| Kind | Item | Cost |\n|---|---|---|\n| **Food** | Cake | $30.00 |\n| | Ice | $50.00 |\n| **Total** | | **$80.00** |")
+        self.assertEqual(self.text("made/p.xlsx"), "## Sheet: P\nKind,Item,Cost\nFood,Cake,30\n,Ice,50\nTotal,,=SUM(C2:C3)")
+        self.assertIn("add up to 3", skills.make_file("q.xlsx", "A,B\nx,1\ny,2\nTotal,4"))
+        self.assertIn("(Kind: Music, Item: 150, Cost: 0", skills.edit_excel("made/p.xlsx", "add row: Music, 150, $0.00"))
+
     def test_the_right_tools(self):
         names = lambda text: {f.__name__ for f in skills.tools_for(text)}
         for text in ("make me an excel budget", "write a resume as a word document", "turn this into a spreadsheet"):
@@ -537,6 +544,13 @@ class MakingOfficeFiles(unittest.TestCase):
         self.assertIn("edit_excel", found)
         self.assertFalse({"edit_word", "edit_file"} & found)
         self.assertIn("edit_word", names("fix the date in attached/letter.docx"))
+        for text, due in (("add music for $150", "edit_excel"), ("make me a new excel budget", "make_file"), ("what's the total?", ""),
+                          ("write a cover letter as a word document", "make_file"), ("thanks", "")):
+            self.assertEqual(skills.due_tool(text), due, text)
+        skills.ATTACHED[:] = ["lease.docx"]  # a file sent now comes before one from earlier
+        found = names("change the rent to $1,600")
+        self.assertTrue("edit_word" in found and "edit_excel" not in found)
+        skills.ATTACHED.clear()
         for bad in ("../settings.json", "attached/none.docx"):
             with self.assertRaises(ValueError):
                 skills.edit_word(bad, "a", "b")
