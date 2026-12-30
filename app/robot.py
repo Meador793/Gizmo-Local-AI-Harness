@@ -275,7 +275,8 @@ def main():
                             keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
                             **(no_think if eyes == MODEL else {})).message.content
 
-    skills.prepare_knowledge(describe, pictures=False)  # PDFs now; pictures only when sent with a message
+    # PDFs now, in the background as a long scan takes minutes; pictures only when sent with a message
+    threading.Thread(target=skills.prepare_knowledge, args=(describe,), kwargs={"pictures": False}, daemon=True).start()
 
     def connect():  # MCP servers can take a while to start, so Gizmo is ready before they are
         import mcp_host

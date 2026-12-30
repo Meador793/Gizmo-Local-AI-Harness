@@ -1,5 +1,6 @@
 """Things Gizmo can do: weather (Open-Meteo), stocks, web search and pages, your files and skills."""
 import functools
+import importlib.util
 import json
 import os
 import queue
@@ -603,6 +604,29 @@ COMMON = {"the", "and", "for", "are", "was", "what", "with", "that", "this", "yo
           "how", "can", "does", "about", "tell", "my", "is", "of", "to", "in", "on", "it", "do", "me"}
 
 
+def read_pdf(path):
+    """A PDF's text, with its tables as tables; scanned pages are read too (OCR, English). All on this computer."""
+    try:
+        from liteparse import LiteParse
+        eyes = HERE / "ocr"  # shipped with Gizmo: without it LiteParse tries to download it, and fails offline
+        sees = (eyes / "eng.traineddata").exists()
+
+        def read(form, ocr):
+            return LiteParse(output_format=form, image_mode="off", keep_headers_footers=True, max_pages=10000, quiet=True,
+                             ocr_enabled=ocr, tessdata_path=str(eyes), dpi=150).parse(str(path)).text
+        text = read("markdown", False)
+        if sees and text.strip():
+            text = read("markdown", True)  # its pictures too
+        elif sees:  # all scanned: a page scanned slightly tilted keeps its table rows together only as "text", at 150 dpi
+            text = re.sub(r" {2,}", lambda gap: " " if len(gap[0]) == 2 else "   ", read("text", True))
+        if text.strip():
+            return text
+    except Exception as error:  # not installed yet, or a file it can't open
+        print("LiteParse:", error)
+    from pypdf import PdfReader
+    return "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
+
+
 def prepare_knowledge(describe, pictures=True, only=None):
     """Turn new PDFs and pictures into text. describe(path) returns a picture's text, or None to skip it.
     pictures=False skips pictures: reading one takes the model a while, so they're read only when sent.
@@ -610,14 +634,18 @@ def prepare_knowledge(describe, pictures=True, only=None):
     if not KNOWLEDGE.exists():
         return
     READ.mkdir(exist_ok=True)
+    better = READ / "liteparse"
+    if not better.exists() and importlib.util.find_spec("liteparse"):  # PDFs read by the older reader are read again, once
+        for old in READ.glob("*.pdf.txt"):
+            old.unlink(missing_ok=True)
+        better.touch()
     for f in sorted(KNOWLEDGE.iterdir()):
         out, kind = READ / (f.name + ".txt"), f.suffix.lower()
         if not f.is_file() or kind in TEXT or out.exists() or (only is not None and f.name not in only):
             continue
         try:
             if kind == ".pdf":
-                from pypdf import PdfReader
-                text = "\n".join(page.extract_text() or "" for page in PdfReader(f).pages)
+                text = read_pdf(f)
             elif kind in PICTURES and pictures:
                 print("Reading picture:", f.name)
                 text = describe(f)

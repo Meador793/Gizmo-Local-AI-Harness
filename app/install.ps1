@@ -72,6 +72,9 @@ Run $uv @('pip', 'install', '--python', 'venv\Scripts\python.exe',
 # reads the offline Wikipedia; Gizmo works without it, so a PC it isn't made for goes on
 & $uv pip install --python 'venv\Scripts\python.exe' --only-binary libzim 'libzim==4.1.0'
 if ($LASTEXITCODE) { Write-Host 'The offline Wikipedia reader is not available for this PC. Everything else works.' }
+# reads PDFs and scans; without it Gizmo reads PDFs in a simpler way
+& $uv pip install --python 'venv\Scripts\python.exe' --only-binary liteparse 'liteparse==2.26.0'
+if ($LASTEXITCODE) { Write-Host 'The better PDF reader is not available for this PC. Gizmo uses its simpler one.' }
 
 Step 'Downloading the voice and the ears'
 if (-not (Test-Path 'en_US-lessac-medium.onnx')) { Run 'venv\Scripts\python.exe' @('-m', 'piper_tts.download_voices', 'en_US-lessac-medium') }

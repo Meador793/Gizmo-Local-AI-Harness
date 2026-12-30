@@ -349,6 +349,35 @@ def make_wiki(path):
         made.set_mainpath("Mount_Everest")
 
 
+class ReadingPDFs(unittest.TestCase):
+    def test_a_scan_is_read(self):
+        from PIL import Image, ImageDraw, ImageFont
+        page = Image.new("L", (1240, 700), 255)
+        draw = ImageDraw.Draw(page)
+        for i, line in enumerate(("Lease renewal", "The new monthly rent is $1,480", "Return page two by June 15")):
+            draw.text((100, 100 + 120 * i), line, font=ImageFont.load_default(44), fill=0)
+        scan = APP / "a scän.pdf"  # a space and an accent in the name, as people have
+        for x, cell in ((100, "Oak shelf"), (700, "12"), (900, "$51.00")):
+            draw.text((x, 480), cell, font=ImageFont.load_default(44), fill=0)
+        page.rotate(.6, fillcolor=255).save(scan, resolution=150)  # nobody scans perfectly straight
+        text = skills.read_pdf(scan)
+        for fact in ("Lease renewal", "$1,480", "June 15"):
+            self.assertIn(fact, text)
+        self.assertRegex(text, r"Oak shelf +12 +\$51\.00")
+
+    def test_the_older_reader_is_the_backup(self):
+        import pypdf
+        blank, real = APP / "blank.pdf", pypdf.PdfReader
+        w = pypdf.PdfWriter()
+        w.add_blank_page(200, 200)
+        w.write(blank)
+        pypdf.PdfReader = lambda path: type("R", (), {"pages": [type("P", (), {"extract_text": lambda self: "from the backup"})()]})()
+        try:
+            self.assertEqual(skills.read_pdf(blank), "from the backup")
+        finally:
+            pypdf.PdfReader = real
+
+
 class OfflineWikipedia(unittest.TestCase):
     def setUp(self):
         import refs
