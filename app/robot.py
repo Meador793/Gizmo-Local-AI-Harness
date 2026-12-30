@@ -460,7 +460,7 @@ def main():
         into words first by a model that can see. Later turns keep the words, not the pictures."""
         names, skills.ATTACHED[:] = list(skills.ATTACHED), []  # they belong to this message only
         if skills.LAST and not names:  # said here, not in Gizmo's own words, or a small model learns to write it instead of doing it
-            text += f"\n\n[Files shown with your last answer: {', '.join(skills.LAST)}]"
+            text += f"\n\n[Files from your last answer, or sent before it: {', '.join(skills.LAST)}]"
         if not names:
             return text, []
         pictures = [n for n in names if Path(n).suffix.lower() in skills.PICTURES] if "vision" in caps else []
@@ -472,6 +472,7 @@ def main():
         parts = [text] + ([f"[Files sent with this message]\n{files}\n[End of files]"] if files else []) \
             + ([f"[Pictures sent with this message: {', '.join(pictures)}]"] if pictures else []) \
             + [f"[Copies you can change: {', '.join(skills.lend(names))}]"]
+        skills.LAST[:] = [p for p in skills.lend(names) if Path(p).suffix.lower() in skills.OFFICE] or skills.LAST  # "change it" in the next message
         return "\n\n".join(parts), [skills.smaller(skills.KNOWLEDGE / n) for n in pictures]  # text first: saved lists show it
 
     def reply(text):
@@ -507,14 +508,14 @@ def main():
                      + (" For a whole new version, such as a translation, use make_file instead." if due != "make_file" else "") + "]")
         messages = [{"role": "system", "content": prompt}, *before,
                     {"role": "user", "content": text + (f"\n\n{hint}" if hint else ""), **({"images": pictures} if pictures else {})}]
-        said, worked, done = [], 0, None
+        said, worked, done, nudged = [], 0, None, 0
         building = any(f in extra.get("tools", ()) for f in (skills.write_file, skills.run_command, skills.edit_word, skills.edit_excel))
         steps = 50 if agent else 25 if building else 5  # building takes many steps; a question must not hold up the next one
         for step in range(steps):  # tool calls, then the answer
             if step == steps - 1 and not building:
                 extra.pop("tools", None)  # enough looked up: answer now
                 messages.append({"role": "user", "content": "[Answer now with what you found. If you didn't find it, say so.]"})
-            hold = bool(due) and step == 0  # a small model may say it changed the file without doing it: don't show that
+            hold = bool(due) and not skills.GIVEN and nudged < 2  # a small model may say it changed the file without doing it: don't show that
             calls, parts = [], []
             last = messages[-1]
             extra["options"] = room(messages, extra.get("tools", ()))
@@ -575,8 +576,10 @@ def main():
                     calls.clear()
                     parts.clear()
             if not calls and hold:
+                nudged += 1
                 print(f"Asking again: {due} was not called.")
-                messages.append({"role": "user", "content": f"[No file was made or changed yet. Call {due} now. If you can't, tell the user why.]"})
+                messages.append({"role": "user", "content": f"[No file was made or changed yet. Call {due} now"
+                                 + (", one small change at a time" if worked else "") + ". If you can't, tell the user why.]"})
                 continue
             if not calls:
                 break

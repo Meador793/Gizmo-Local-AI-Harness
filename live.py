@@ -26,7 +26,7 @@ print(until("Robot: Ready",400)[1:])
 for text,files in [("Make me an Excel budget for a birthday party with food, drinks and decorations, with a total at the bottom",[]),("add music for $150",[]),
   ("Change the rent to $1,600 and the late fee to $50",["lease.docx"]),("now add a line at the end that says parking is included",[]),
   ("Give Priya a raise to 24 an hour, and add Lena, a packer at 20 an hour for 25 hours",["staff.xlsx"]),
-  ("Write a short cover letter for a barista job as a Word document",[]),("Translate the letter into Spanish",["lease.docx"])]:
+  ("Write a short cover letter for a barista job as a Word document",[]),("Translate this lease into Spanish",["lease.docx"])]:
     p.stdin.write(json.dumps({"typed":text,"files":files})+"\n"); p.stdin.flush()
     toks,out,t=until("@@end",900,2); print("\n#### USER:",text,files,f"({t}s)"); print("\n".join(out)); print("SAID:",toks[:700])
     for l in out:

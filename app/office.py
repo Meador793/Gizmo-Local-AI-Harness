@@ -88,6 +88,10 @@ def grid(path):
     from openpyxl.utils import get_column_letter
     out = []
     for name, rows in _sheets(path, formulas=True):
+        if sum(map(len, rows)) <= 1500:  # each cell with its name: small models miscount columns
+            out.append(f"## Sheet: {name}\n" + "\n".join(
+                " | ".join(f"{get_column_letter(c)}{n}={v}" for c, v in enumerate(row, 1) if v != "") or f"(row {n} is empty)" for n, row in enumerate(rows, 1)))
+            continue
         wide = max(map(len, rows), default=0)
         out.append(f"## Sheet: {name}\n" + _csv([["row", *(get_column_letter(i + 1) for i in range(wide))], *([n, *row] for n, row in enumerate(rows, 1))]))
     return "\n\n".join(out)
@@ -251,6 +255,9 @@ def make_excel(target, text):
         else:
             first = body.split("\n", 1)[0]
             rows = list(csv.reader(io.StringIO(body), delimiter="\t" if "\t" in first and "," not in first else ",", skipinitialspace=True))
+        for row in rows[1:]:  # "Total,48" under three columns: the sum belongs in the last one
+            if len(row) == 2 < len(rows[0]) and TOTAL.match(_clean(row[0])):
+                row[1:1] = [""] * (len(rows[0]) - 2)
         sheet = book.create_sheet(re.sub(r"[\[\]:*?/\\']", " ", name).strip()[:31] or "Sheet")
         for r, row in enumerate(rows, 1):
             for c, value in enumerate(row, 1):
@@ -323,16 +330,104 @@ def _swap(p, old, new, tag, words=False):
         if not hit:
             return done
         start = hit.start()
-        end, here, put = start + len(old), 0, False
-        for t in pieces:
-            text = t.text or ""
-            a, b = max(start - here, 0), min(end - here, len(text))
-            if a < b:
-                t.text = text[:a] + ("" if put else new) + text[b:]
-                t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-                put = True
-            here += len(text)
+        _cut(p, start, start + len(old), new, tag)
         done, at = done + 1, start + len(new)
+
+
+def _said(p, tag):
+    return " ".join("".join(t.text or "" for t in _pieces(p, tag)).split())
+
+
+def _lines(text):
+    """Markdown as lines: a paragraph is its words, a table row is a tuple of its cells."""
+    out = []
+    for line in text.strip().split("\n"):
+        if not line.strip() or re.fullmatch(r"[\s|:-]+", line):  # empty, or the line under a table's heading
+            continue
+        cells = re.split(r"(?<!\\)\|", line.strip().strip("|")) if line.strip().startswith("|") else None
+        out.append(tuple(_plain(c) for c in cells) if cells else _plain(line))
+    return out or [""]
+
+
+def _change_lines(doc, old, new, tag):
+    """Change only what differs between two versions of some lines that follow each other in the document."""
+    import difflib
+    same = lambda x: tuple(map(same, x)) if isinstance(x, tuple) else " ".join(x.split()).translate(SAME)
+    there = []  # (line, element), in order
+    for block in doc.element.body.iterchildren(tag("w:p"), tag("w:tbl")):
+        for e in [block] if block.tag == tag("w:p") else block.iterchildren(tag("w:tr")):
+            line = _said(e, tag) if e.tag == tag("w:p") else tuple(" ".join(filter(None, (_said(p, tag) for p in c.iter(tag("w:p"))))) for c in e.iterchildren(tag("w:tc")))
+            if line:
+                there.append((same(line), e))
+    want = [same(x) for x in old]
+    spot = next((k for k in range(len(there)) if [x for x, _ in there[k:k + len(want)]] == want), None)
+    if spot is None:
+        return 0
+    elements, count = [e for _, e in there[spot:spot + len(want)]], 0
+    last = elements[0]
+    for what, a, b, c, d in difflib.SequenceMatcher(None, want, [same(x) for x in new], autojunk=False).get_opcodes():
+        if what == "equal":
+            last = elements[b - 1]
+            continue
+        pairs = min(b - a, d - c)
+        for e, line in zip(elements[a:a + pairs], new[c:c + pairs]):
+            _write(e, line, tag)
+            last, count = e, count + 1
+        for line in new[c + pairs:d]:
+            fresh = copy.deepcopy(last)
+            for extra in list(fresh.iter(tag("w:drawing"), tag("w:sectPr"), tag("w:bookmarkStart"), tag("w:bookmarkEnd"))):
+                extra.getparent().remove(extra)
+            _write(fresh, line, tag)
+            last.addnext(fresh)
+            last, count = fresh, count + 1
+        for e in elements[a + pairs:b]:
+            count += 1
+            _drop(e, tag) if e.tag == tag("w:p") else e.getparent().remove(e)
+    return count
+
+
+def _write(e, line, tag):
+    """Put a line's words in a paragraph, or a row's in its cells, keeping their looks."""
+    if e.tag == tag("w:p"):
+        if isinstance(line, tuple):
+            raise ValueError("a table row can only replace or follow a table row")
+        places = [(e, line)]
+    else:
+        cells = list(e.iterchildren(tag("w:tc")))
+        if not isinstance(line, tuple) or len(line) != len(cells):
+            raise ValueError(f"this table has {len(cells)} columns; give each row that many cells")
+        places = [(next(c.iter(tag("w:p"))), words) for c, words in zip(cells, line)]
+    for p, words in places:
+        was = "".join(t.text or "" for t in _pieces(p, tag))
+        if " ".join(was.split()).translate(SAME) == " ".join(words.split()).translate(SAME):
+            continue
+        if was:
+            # only the part that differs, so bold words around it stay bold
+            head = len(re.match(r".*?(?=\0)", "".join(x if x == y else "\0" for x, y in zip(was, words)) + "\0", re.S)[0])
+            tail = 0
+            while tail < min(len(was), len(words)) - head and was[-1 - tail] == words[-1 - tail]:
+                tail += 1
+            old = was[head:len(was) - tail]
+            if old:
+                _cut(p, head, len(was) - tail, words[head:len(words) - tail], tag)
+            else:
+                _cut(p, max(head - 1, 0), max(head, 1), was[max(head - 1, 0):head] + words[head:len(words) - tail] + ("" if head else was[:1]), tag)
+        else:
+            import docx.text.paragraph
+            docx.text.paragraph.Paragraph(p, None).add_run(words)
+
+
+def _cut(p, start, end, new, tag):
+    """Replace the characters from start to end of a paragraph."""
+    here, put = 0, False
+    for t in _pieces(p, tag):
+        text = t.text or ""
+        a, b = max(start - here, 0), min(end - here, len(text))
+        if a < b:
+            t.text = text[:a] + ("" if put else new) + text[b:]
+            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            put = True
+        here += len(text)
 
 
 def change_word(source, target, old, new):
@@ -347,32 +442,19 @@ def change_word(source, target, old, new):
         return "Added it at the end."
     roots = [doc.element.body] + [part._element for s in doc.sections for part in (s.header, s.footer) if not part.is_linked_to_previous]
     paragraphs = [p for root in roots for p in root.iter(qn("w:p"))]
-    old_lines = [_plain(x) for x in old.strip().split("\n") if x.strip()]
-    new_lines = [_plain(x) if len(old_lines) > 1 or "\n" in new.strip() or x.lstrip()[:1] in "#-*•" else x for x in new.strip().split("\n") if x.strip()]
-    if len(old_lines) > 1:  # several paragraphs: they must follow each other
-        texts = [" ".join("".join(t.text or "" for t in _pieces(p, qn)).split()).translate(SAME) for p in paragraphs]
-        real = [i for i, t in enumerate(texts) if t]
-        wanted = [" ".join(x.split()).translate(SAME) for x in old_lines]
-        spot = next((k for k in range(len(real)) if [texts[i] for i in real[k:k + len(wanted)]] == wanted), None)
-        if spot is None:
-            raise ValueError("those lines aren't in the document as whole paragraphs. Change one paragraph or one table cell at a time")
-        run = [paragraphs[i] for i in real[spot:spot + len(wanted)]]
-        for p, line in zip(run, new_lines):
-            whole = "".join(t.text or "" for t in _pieces(p, qn))
-            if whole != line:
-                _swap(p, whole, line, qn)
-        for p in run[len(new_lines):]:
-            _drop(p, qn)
-        _follow(run[min(len(run), len(new_lines)) - 1], new_lines[len(run):], qn)
-        count = 1
+    old_lines, new_lines = _lines(old), _lines(new) if new.strip() else []
+    count = 0
+    if len(old_lines) > 1 or isinstance(old_lines[0], tuple):
+        count = _change_lines(doc, old_lines, new_lines, qn)
     else:
-        count, line = 0, new_lines[0] if new_lines else ""
-        for want, words in ((w, whole) for w in dict.fromkeys((old.strip(), old_lines[0] if old_lines else "")) for whole in (True, False)):
+        many = [x for x in new.strip().split("\n") if x.strip()]
+        first = _plain(many[0]) if many and (len(many) > 1 or many[0].lstrip()[:1] in "#-*•") else many[0] if many else ""
+        for want, words in ((w, whole) for w in dict.fromkeys((old.strip(), old_lines[0])) for whole in (True, False)):
             for p in paragraphs if want else ():
-                if hits := _swap(p, want, line, qn, words):
+                if hits := _swap(p, want, first, qn, words):
                     count += hits
-                    _follow(p, new_lines[1:], qn)
-                    if not line and not "".join(t.text or "" for t in _pieces(p, qn)).strip():
+                    _follow(p, [_plain(x) for x in many[1:]], qn)
+                    if not first and not _said(p, qn):
                         _drop(p, qn)
             if count:
                 break
@@ -505,7 +587,9 @@ def change_excel(source, target, changes, sheet=""):
     if page is None:
         raise ValueError(f"there is no sheet called {sheet}; there is {', '.join(s.title for s in book.worksheets)}")
     said, blocked = [], False
-    for line in (x.strip() for x in str(changes).replace("\\n", "\n").split("\n")):
+    # several changes on one line happen too: "B2 = 4, C2 = 5"
+    changes = re.sub(r"[,;]\s*(?=\$?[A-Za-z]{1,3}\$?\d+\s+=\s)|;\s*(?=(?:add|insert|delete|remove) (?:row|sheet))", "\n", str(changes).replace("\\n", "\n"))
+    for line in (x.strip() for x in changes.split("\n")):
         line = re.sub(r"^[-*•]\s+", "", line).strip("`")
         if not line:
             continue
@@ -517,7 +601,8 @@ def change_excel(source, target, changes, sheet=""):
                     raise ValueError("that cell is part of a merged one; change its top left cell")
                 was, value = cell.value, m[3].strip()
                 blocked |= _put(cell, _clean(value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value))
-                said.append(f"{cell.coordinate}: {_shown(was) if was is not None else '(empty)'} → {_shown(cell.value) if cell.value is not None else '(empty)'}")
+                name = page.cell(1, cell.column).value if cell.row > 1 else None
+                said.append(f"{cell.coordinate}{f' ({name})' if isinstance(name, str) else ''}: {_shown(was) if was is not None else '(empty)'} → {_shown(cell.value) if cell.value is not None else '(empty)'}")
             elif m := re.fullmatch(r"add row\s*[:=]?\s*(.+)", line, re.I):
                 last = max((c.row for r in page.iter_rows() for c in r if c.value is not None), default=0)
                 at = last + 1
