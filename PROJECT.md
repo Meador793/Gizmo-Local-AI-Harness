@@ -20,6 +20,7 @@ app/
   mcp_host.py     connects MCP servers (Firecrawl, Apify, mcp.json)
   refs.py         sources and APA references for factual answers
   wiki.py         offline Wikipedia: downloads a Kiwix .zim (resume, checksum) and finds articles in it with libzim
+  office.py       Word and Excel files: reads, makes and changes them (python-docx, openpyxl); PowerPoint is read only
   dash.py         live dashboards: reads their data (CSV, JSON, stocks)
   lessons.py      self-improvement: lessons by topic, scores, consolidation, permanent rules
   web/            the window: index.html, gizmo.js, bg/ (34 backgrounds, milky-way is the default)
@@ -36,7 +37,7 @@ docs/gizmo.jpg    README screenshot
 ## Rules that must not break
 - The public repo never holds the owner's city, tokens or keys (`app/settings.json` city is `""`).
 - Risky tools (`write_file`, `edit_file`, `run_command`, `save_skill`, every MCP tool) ask before running, and only then does a tool box show. Lessons save themselves (owner's request), only after a correction or a fixed failure and never in a turn that read the web (`lesson_due`).
-- File tools stay inside the workspace folder. `make_file` and `edit_picture` don't ask first, so they must never overwrite a file or make anything that runs.
+- File tools stay inside the workspace folder. `make_file`, `edit_picture`, `edit_word` and `edit_excel` don't ask first, so they must never overwrite a file or make anything that runs.
 - Model-written pages and Mermaid run only through `sealed()` in gizmo.js (sandboxed blob frame, CSP blocks all network). Never add allow-same-origin or serve them from Gizmo's own address: a page could then approve Gizmo's tools.
 - The Windows zip contains no installer script (.ps1/.cmd); Windows installs with the one-line command.
 - Closing the window quits Gizmo and unloads the model from Ollama.
@@ -52,7 +53,9 @@ If a test fails, paste its output into the chat.
 
 ## Current status (2026-12-24)
 **Just finished**
-- Every file kind LiteParse reads can be added. .docx, .xlsx and .pptx work for everyone (`read_modern`). LibreOffice is used quietly when it's already there (`office_program`) and is the only way to read older Office, OpenDocument and Apple files. The owner doesn't want it offered or installed. With it, spreadsheets go to CSV instead of through LiteParse, which reads printed pages and cut wide tables apart. Slide speaker notes are only read without LibreOffice.
+- Small models: `due_tool` spots a clear request for a Word or Excel file; `reply` holds back an answer that claims it without a tool call and asks again (twice), and says so when nothing was changed. The tools accept what 4B and 9B models really wrote (whole passages, tables, several changes on one line, a wrong column); `test_what_small_models_get_wrong` keeps those.
+- Word and Excel files can be made (`make_file`: Markdown to .docx, CSV to .xlsx) and changed (`edit_word`, `edit_excel`). One answer makes one edited copy (`EDITED`), whatever the number of changes; originals stay. Formulas that reach outside the workbook stay text (`REACHES_OUT`): their text may come from a web page. openpyxl doesn't move formulas when rows are put in or taken out, so `_shift` does, and refuses where it can't be sure. It also drops some charts and pivot tables; `_parts` notices and the user is warned.
+- Every file kind LiteParse reads can be added. .docx, .xlsx and .pptx work for everyone (`office.read`). LibreOffice is used quietly when it's already there (`office_program`) and is the only way to read older Office, OpenDocument and Apple files. The owner doesn't want it offered or installed. With it, spreadsheets go to CSV instead of through LiteParse, which reads printed pages and cut wide tables apart. Slide speaker notes are only read without LibreOffice.
 - PDFs are read by LiteParse (`read_pdf` in skills.py), chosen over pypdf after a side-by-side on 125 real PDFs: tables keep their columns and empty cells, scans are read, fewer broken words. pypdf stays as the fallback. `app/ocr/eng.traineddata` must ship: without it LiteParse downloads OCR data and fails offline, even on ordinary PDFs.
 - Offline Wikipedia (wiki.py, Settings card, `/api/wiki`): kept in `~/Gizmo Wikipedia` or `wiki_folder`, outside the app so updates keep it. Used only when nothing else was found, offline, or when "Wikipedia" is in the question (`refs.lookup`, `web_search`); never a trusted source, and labelled with its date. Kiwix renames files and hosts now and then: `newest()` matches loosely, and live_check.py asks for all four copies. libzim has no build for macOS 12, so both installers go on without it.
 - The Tavily key field in Settings never saved by itself; now it does.
@@ -71,7 +74,7 @@ If a test fails, paste its output into the chat.
 - Fact checking (refs.py): factual questions are looked up before the answer; code, never the model, writes the APA list. Setting `references`, on by default. Wikipedia and its copies are never sources (`NOT_SOURCES` in skills.py). Trusted sites by topic are in `TRUSTED` (refs.py), primary sources first; PubMed, arXiv and Federal Register go through their APIs.
 - Live dashboards: `make_dashboard` writes a `.dash` spec; dash.py reads the data and stamps it; web/dashboard.html draws it in a sealed frame; gizmo.js polls `/api/dashboard` (5 s files, 60 s stocks).
 - Answers render headings, bullets, bold, code and tables (`rich()`, plain elements only, never HTML). One palette for diagrams and tags: `COLORS` in gizmo.js.
-- Answers can carry files: `make_file` (mmd, svg, html, md, txt, csv, json, ics, srt), `show_file`, `edit_picture` (Pillow). `hand_over()` prints `@@file {path,size}` before `@@end`; gizmo.js `fileCard` shows them. Fenced mermaid/svg/html in an answer counts too.
+- Answers can carry files: `make_file` (mmd, svg, html, md, txt, csv, json, ics, srt, docx, xlsx), `show_file`, `edit_picture` (Pillow). `hand_over()` prints `@@file {path,size}` before `@@end`; gizmo.js `fileCard` shows them. Fenced mermaid/svg/html in an answer counts too.
 - Files sent with a message are copied to workspace/attached; edits go to the copy.
 - Status line returns to Ready after every message, command or error, and a few seconds after any notice.
 - Pictures are read only when sent with a message, never at startup (old screenshots were re-read on every start).
@@ -90,7 +93,7 @@ If a test fails, paste its output into the chat.
 - Automated tests and GitHub Actions; this file.
 
 **Next up**
-- Word, Excel and PowerPoint files can be read but not made yet (csv and md work).
+- PowerPoint files can be read but not made or changed yet.
 - Image generation: Ollama removed it in 0.32.6; add a tool when it returns.
 - Context size is estimated from model info and RAM (robot.fitting_context); hybrid and MoE models use less memory than the estimate, so it is cautious for them.
 - Confirm on a real Windows PC that the one-line installer runs without a Defender warning.

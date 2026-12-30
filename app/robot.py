@@ -288,7 +288,7 @@ def main():
     threading.Thread(target=connect, daemon=True).start()
     # Reading instructions is most of the wait on a computer without a strong graphics card, so plain talk gets the short
     # ones, and the long ones come along only with the tools they're about.
-    system = SYSTEM + ("\nWhen asked, you can also make diagrams, web pages, documents, tables, live dashboards and edited "
+    system = SYSTEM + ("\nWhen asked, you can also make diagrams, web pages, documents, Word and Excel files, tables, live dashboards and edited "
                        "copies of pictures, and look things up.")
     with_tools = (f"\nYou can build things in the workspace folder ({skills.WORKSPACE}) with list_files, read_file, "
                        "edit_file (small changes), write_file (new or whole files) and run_command, and use tools from the user's MCP servers. Work step by step, check "
@@ -302,7 +302,7 @@ def main():
                        "steps with save_skill."
                        "\nYou can answer with more than words. make_file shows the user a diagram or chart (Mermaid), a "
                        "drawing (SVG), a working web page, a document or a table, right in the conversation; make_dashboard "
-                       "turns numbers into a live dashboard; edit_picture gives back an edited copy of a picture. Files the user sends are copied to attached/: change the "
+                       "turns numbers into a live dashboard; edit_picture gives back an edited copy of a picture. make_file also makes Word (.docx) and Excel (.xlsx) files, and edit_word and edit_excel change them. Files the user sends are copied to attached/: change the "
                        "copy there, and the user gets the new version. You can't make photos."
                        "\nWhen a tool would help, use it right away. Never ask whether you should search or look something up.")
     if skills.APP and not skills.SETTINGS.get("speak"):  # symbols would be read out loud
@@ -459,8 +459,8 @@ def main():
         A brain that sees gets the pictures themselves (one step, and it sees every detail); otherwise they're read
         into words first by a model that can see. Later turns keep the words, not the pictures."""
         names, skills.ATTACHED[:] = list(skills.ATTACHED), []  # they belong to this message only
-        if skills.LAST:  # said here, not in Gizmo's own words, or a small model learns to write it instead of doing it
-            text += f"\n\n[Files shown with your last answer: {', '.join(skills.LAST)}]"
+        if skills.LAST and not names:  # said here, not in Gizmo's own words, or a small model learns to write it instead of doing it
+            text += f"\n\n[Files from your last answer, or sent before it: {', '.join(skills.LAST)}]"
         if not names:
             return text, []
         pictures = [n for n in names if Path(n).suffix.lower() in skills.PICTURES] if "vision" in caps else []
@@ -472,12 +472,13 @@ def main():
         parts = [text] + ([f"[Files sent with this message]\n{files}\n[End of files]"] if files else []) \
             + ([f"[Pictures sent with this message: {', '.join(pictures)}]"] if pictures else []) \
             + [f"[Copies you can change: {', '.join(skills.lend(names))}]"]
+        skills.LAST[:] = [p for p in skills.lend(names) if Path(p).suffix.lower() in skills.OFFICE] or skills.LAST  # "change it" in the next message
         return "\n\n".join(parts), [skills.smaller(skills.KNOWLEDGE / n) for n in pictures]  # text first: saved lists show it
 
     def reply(text):
         import refs
-        asked, sent = text, bool(skills.ATTACHED)
-        checked = skills.APP and not sent and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked))) and not skills.skills_for(asked)
+        asked, sent, due = text, bool(skills.ATTACHED), skills.due_tool(text)  # before the files are taken off the message
+        checked = skills.APP and not sent and not due and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked))) and not skills.skills_for(asked)
         sources, library = [], list
         if checked:
             print("Reading sources to check this against…", flush=True)
@@ -501,15 +502,21 @@ def main():
         if skills.use_skill in extra.get("tools", ()):
             hint += ("\n[Before a task one of these skills covers, read it with use_skill, then follow it:\n"
                      + "\n".join(f"- {name}: {desc[:300]}" for name, desc in skills.skills_for(asked)) + "]")
+        due = due if due in {getattr(f, "__name__", "") for f in extra.get("tools", ())} else ""
+        if due:
+            hint += (f"\n[The user wants a file. Call {due} for it now; nothing is made or changed until you do."
+                     + (" For a whole new version, such as a translation, use make_file instead." if due != "make_file" else "")
+                     + (" Put every change in one call, one on each line, for example:\nC2 = 24\nadd row: Lena, Packer, 20, 25" if due == "edit_excel" else "") + "]")
         messages = [{"role": "system", "content": prompt}, *before,
                     {"role": "user", "content": text + (f"\n\n{hint}" if hint else ""), **({"images": pictures} if pictures else {})}]
-        said, worked, done = [], 0, None
-        building = any(f in extra.get("tools", ()) for f in (skills.write_file, skills.run_command))
+        said, worked, done, nudged = [], 0, None, 0
+        building = any(f in extra.get("tools", ()) for f in (skills.write_file, skills.run_command, skills.edit_word, skills.edit_excel))
         steps = 50 if agent else 25 if building else 5  # building takes many steps; a question must not hold up the next one
         for step in range(steps):  # tool calls, then the answer
             if step == steps - 1 and not building:
                 extra.pop("tools", None)  # enough looked up: answer now
                 messages.append({"role": "user", "content": "[Answer now with what you found. If you didn't find it, say so.]"})
+            hold = bool(due) and not skills.GIVEN and nudged < 2  # a small model may say it changed the file without doing it: don't show that
             calls, parts = [], []
             last = messages[-1]
             extra["options"] = room(messages, extra.get("tools", ()))
@@ -521,6 +528,8 @@ def main():
 
                 def send(visible):
                     nonlocal shown
+                    if hold:
+                        return
                     new, shown = visible[len(shown):], visible
                     if new:
                         parts.append(new)
@@ -567,6 +576,12 @@ def main():
                     del said[before_step:]  # this answer starts over; earlier steps and the question stay
                     calls.clear()
                     parts.clear()
+            if not calls and hold:
+                nudged += 1
+                print(f"Asking again: {due} was not called.")
+                messages.append({"role": "user", "content": f"[No file was made or changed yet. Call {due} now"
+                                 + (", one small change at a time" if worked else "") + ". If you can't, tell the user why.]"})
+                continue
             if not calls:
                 break
             messages.append({"role": "assistant", "content": "".join(parts), "tool_calls": calls})
@@ -581,6 +596,13 @@ def main():
         else:  # still working when the steps ran out: say so instead of stopping silently
             say(f"I stopped after {steps} steps. Say keep going to continue.")
             said.append(f"(Stopped after {steps} steps.)")
+        if due and not skills.GIVEN and said:  # whatever the model said
+            note = "No file was made or changed. Try asking for one change at a time."
+            if skills.APP:
+                print("@@tok " + json.dumps(f"\n\n{note}"), flush=True)
+            else:
+                say(note)
+            said.append(note)
         sources = sources or skills.FOUND
         if (checked or skills.FOUND) and said and skills.APP:  # written by code from the pages themselves; shown, not spoken
             answer = " ".join(said)

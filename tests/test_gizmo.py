@@ -413,7 +413,7 @@ class ReadingOfficeFiles(unittest.TestCase):
         finally:
             skills.office_program = real
             skills.ATTACHED.clear()
-        for part in ("# Lease renewal", "| Late |  | after the 5th |", '2024-03-05,,"Nights, weekends"', "Orchard plan", "Speaker notes: Mention the budget",
+        for part in ("# Lease renewal", "| Late |  | after the 5th |", "A2=2024-03-05 | C2=Nights, weekends", "Orchard plan", "Speaker notes: Mention the budget",
                      "save it as Word (.docx)"):
             self.assertIn(part, text)
 
@@ -445,6 +445,176 @@ class ReadingOfficeFiles(unittest.TestCase):
         for offered in re.findall(r'accept="(\.txt[^"]+)"', page):
             self.assertEqual(set(offered.split(",")), skills.TEXT | skills.PICTURES | skills.OFFICE | {".pdf", ".svg"})
             self.assertTrue(all(kinds.search("a" + kind) for kind in offered.split(",")))
+
+
+class MakingOfficeFiles(unittest.TestCase):
+    def setUp(self):
+        import office
+        self.office, self.real = office, skills.WORKSPACE
+        skills.WORKSPACE = Path(tempfile.mkdtemp())
+        (skills.WORKSPACE / "attached").mkdir()
+        for left in (skills.GIVEN, skills.EDITED, skills.LAST, skills.ATTACHED):
+            left.clear()
+
+    def tearDown(self):
+        shutil.rmtree(skills.WORKSPACE, ignore_errors=True)
+        skills.WORKSPACE = self.real
+        skills.GIVEN.clear()
+        skills.LAST.clear()
+
+    def text(self, path):
+        return self.office.read(skills.WORKSPACE / path)
+
+    def test_a_word_file(self):
+        import docx
+        skills.make_file("Letter.docx", "# Offer\n\nDear **Sam**, the same pay.\n\n| Item | Pay |\n|---|---|\n| Base | $900 |\n\n1. Sign\n2. Send\n\nThen\n\n1. Rest")
+        self.assertIn("| Base | $900 |", self.text("made/Letter.docx"))
+        made = docx.Document(skills.WORKSPACE / "made/Letter.docx")
+        self.assertEqual([r.text for r in made.paragraphs[1].runs if r.bold], ["Sam"])
+        lists = [p._p.pPr.numPr.numId.val for p in made.paragraphs if p.style.name == "List Number"]
+        self.assertTrue(lists[0] == lists[1] != lists[2])  # the second list starts at 1 again
+        skills.hand_over()
+        skills.edit_word("made/Letter.docx", "Sam", "Priya")
+        skills.edit_word("made/Letter.docx", "| Base".strip("| "), "Salary")
+        skills.edit_word("made/Letter.docx", "", "## More\n\nWelcome.")
+        self.assertEqual(skills.GIVEN, ["made/Letter-edited.docx"])  # three changes, one copy
+        after = self.text("made/Letter-edited.docx")
+        for part in ("Dear Priya, the same pay.", "| Salary | $900 |", "## More\n\nWelcome."):
+            self.assertIn(part, after)
+        self.assertIn("Dear Sam", self.text("made/Letter.docx"))  # the first one stays as it was
+        with self.assertRaisesRegex(ValueError, "isn't in the document"):
+            skills.edit_word("made/Letter.docx", "nowhere to be found", "x")
+
+    def test_words_keep_their_looks(self):
+        import docx
+        doc = docx.Document()
+        p = doc.add_paragraph("Rent is ")
+        p.add_run("$1").bold = True
+        p.add_run(",480 for Sam’s flat")
+        doc.sections[0].header.paragraphs[0].text = "Sam"
+        doc.save(skills.WORKSPACE / "attached/l.docx")
+        skills.edit_word("attached/l.docx", "$1,480 for Sam's", "$1,500 for Ana's\nA new line")
+        after = docx.Document(skills.WORKSPACE / "made/l-edited.docx")
+        self.assertEqual([(r.text, r.bold) for r in after.paragraphs[0].runs][1], ("$1,500 for Ana's", True))
+        self.assertEqual(after.paragraphs[1].text, "A new line")
+
+    def test_an_excel_file(self):
+        import openpyxl
+        skills.make_file("Plan.xlsx", '## Sheet: Costs\nItem,Qty,Price,Total\nNails,4,$2.50,=B2*C2\nBoards,10,"$1,200",=B3*C3\nTotal,,,=SUM(D2:D3)\n'
+                                      "## Sheet: Codes\nCode,Share\n00123,5%")
+        book = openpyxl.load_workbook(skills.WORKSPACE / "made/Plan.xlsx")
+        self.assertEqual([book["Costs"][c].value for c in ("B2", "C3", "D4")], [4, 1200, "=SUM(D2:D3)"])
+        self.assertIn("$", book["Costs"]["D4"].number_format)
+        self.assertEqual([book["Codes"][c].value for c in ("A2", "B2")], ["00123", 0.05])
+        skills.hand_over()
+        said = skills.edit_excel("made/Plan.xlsx", "B2 = 6\nadd row: Paint, 3, $20\ninsert row 2: Glue, 1, $4\ndelete row 4")
+        self.assertIn("B2 (Qty): 4 → 6", said)
+        page = openpyxl.load_workbook(skills.WORKSPACE / "made/Plan-edited.xlsx")["Costs"]
+        self.assertEqual([[c.value for c in r] for r in page], [
+            ["Item", "Qty", "Price", "Total"], ["Glue", 1, 4, "=B2*C2"], ["Nails", 6, 2.5, "=B3*C3"], ["Paint", 3, 20, "=B4*C4"],
+            ["Total", None, None, "=SUM(D3:D4)"]])
+        self.assertIn("A2=Glue | B2=1 | C2=4", skills.read_file("made/Plan-edited.xlsx"))
+        with self.assertRaisesRegex(ValueError, "Nothing was changed"):
+            skills.edit_excel("made/Plan.xlsx", "A1 = Thing\nmake it nicer")
+        self.assertEqual(openpyxl.load_workbook(skills.WORKSPACE / "made/Plan-edited.xlsx")["Costs"]["A1"].value, "Item")
+
+    def test_formulas_that_reach_outside_stay_text(self):
+        import openpyxl
+        said = skills.make_file("x.xlsx", "a,b\n=cmd|'/c calc'!A0,\"=WEBSERVICE(\"\"http://x\"\")\"")
+        self.assertIn("for safety", said)
+        page = openpyxl.load_workbook(skills.WORKSPACE / "made/x.xlsx").active
+        self.assertEqual([c.data_type for c in page[2]], ["s", "s"])
+        skills.edit_excel("made/x.xlsx", 'A1 = =HYPERLINK("http://x")')
+        self.assertEqual(openpyxl.load_workbook(skills.WORKSPACE / "made/x.xlsx").active["A1"].data_type, "s")
+
+    def test_what_small_models_get_wrong(self):
+        """Real misses by a 4B model: Markdown in cells, a typed total, a value in the wrong column."""
+        skills.make_file("p.xlsx", "## Sheet: P\n\n| Kind | Item | Cost |\n|---|---|---|\n| **Food** | Cake | $30.00 |\n| | Ice | $50.00 |\n| **Total** | | **$80.00** |")
+        self.assertEqual(self.text("made/p.xlsx"), "## Sheet: P\nKind,Item,Cost\nFood,Cake,30\n,Ice,50\nTotal,,=SUM(C2:C3)")
+        self.assertIn("add up to 3; that is corrected", skills.make_file("q.xlsx", "A,B\nx,1\ny,2\nTotal,4"))
+        self.assertIn("Check C4", skills.make_file("q2.xlsx", "A,B,C\nx,1,5\ny,2,5\nTotal,,4"))
+        skills.make_file("n.xlsx", "| A | B |\n|---|---|\n| x | 1 |\n| y | 2 |\n| **Total** | **3** |\n\n**Formula: =SUM(D2:D13)**")  # a remark under the table
+        self.assertTrue(self.text("made/n.xlsx").endswith("Total,=SUM(B2:B3)"))
+        with self.assertRaisesRegex(ValueError, "are the same"):
+            skills.edit_word("made/none.docx", "$1,480", "$1,480")
+        with self.assertRaisesRegex(ValueError, "row 4 is the total"):
+            skills.edit_excel("made/q.xlsx", "A4 = Lena")
+        skills.make_file("r.xlsx", "Kind,Item,Cost\nFood,Cake,$3\nFood,Ice,$5\nTOTAL,$8")  # the total under the wrong column
+        self.assertTrue(self.text("made/r.xlsx").endswith("TOTAL,,=SUM(C2:C3)"))
+        self.assertIn("(Kind: Music, Cost: 150", skills.edit_excel("r.xlsx", "add row: Music, 150", "Sheet9"))  # no item, wrong folder, wrong sheet
+        skills.edit_excel("made/r.xlsx", "delete row 4")
+        said = skills.edit_excel("made/r.xlsx", "B2 = Pie, C2 = 24, C4 = =SUM(C2:C3)")  # all on one line
+        self.assertIn("B2 (Item): Cake → Pie; C2 (Cost): 3 → 24", said)
+        skills.make_file("l.docx", "# Lease\n\nThe rent is **$1,480** a month.\n\n| Fee | Amount |\n|---|---|\n| Late | $35 |\n| Pet | $20 |\n\nBye")
+        old = "# Lease\n\nThe rent is $1,480 a month.\n\n| Fee | Amount |\n|---|---|\n| Late | $35 |\n| Pet | $20 |"
+        new = old.replace("1,480", "1,600").replace("35", "50") + "\n| Key | $12 |"  # the whole passage again, to change three things
+        skills.edit_word("made/l.docx", old, new)
+        self.assertEqual(self.text("made/l.docx"), new.replace("# Lease", "# Lease", 1) + "\n\nBye")
+        import docx
+        self.assertEqual([r.text for r in docx.Document(skills.WORKSPACE / "made/l.docx").paragraphs[1].runs if r.bold], ["$1,600"])
+        # from the middle of a paragraph, with words that aren't in the file
+        old = "a month.\n\n| Fee | Amount |\n|---|---|\n| Late | $50 |\n[End of files]"
+        skills.edit_word("made/l.docx", old, old.replace("month", "year").replace("50", "55"))
+        self.assertIn("The rent is $1,600 a year.", self.text("made/l.docx"))
+        self.assertIn("| Late | $55 |", self.text("made/l.docx"))
+        with self.assertRaises(ValueError):
+            skills.edit_word("made/l.docx", "Not here\nBye", "Not there\nBye now")
+        self.assertNotIn("Bye now", self.text("made/l.docx"))
+        skills.edit_word("made/l.docx", "| Pet | $20 |", "")
+        self.assertNotIn("Pet", self.text("made/l.docx"))
+        self.assertIn("(Kind: Music, Item: 150, Cost: 0", skills.edit_excel("made/p.xlsx", "add row: Music, 150, $0.00"))
+
+    def test_a_second_change_keeps_the_first(self):
+        """A 9B model named the first version again in the next message; the change before must not get lost."""
+        self.office.make_word(skills.WORKSPACE / "attached/l.docx", "Rent $1\n\nFee $2")
+        skills.edit_word("attached/l.docx", "$1", "$3")
+        skills.hand_over()
+        skills.edit_word("attached/l.docx", "$2", "$4")
+        self.assertEqual(skills.GIVEN, ["made/l-edited-2.docx"])
+        self.assertEqual(self.text("made/l-edited-2.docx"), "Rent $3\n\nFee $4")
+        self.assertIn("Fee $4", skills.read_file("attached/l.docx"))
+        skills.hand_over()
+        skills.LAST[:] = ["attached/l.docx"]  # the user sends the first version again: now that's the one meant
+        skills.edit_word("attached/l.docx", "$1", "$9")
+        self.assertIn("Rent $9\n\nFee $2", self.text(skills.GIVEN[0]))
+
+    def test_a_change_that_was_only_claimed(self):
+        """A 4B model said it had changed a letter without doing it. That isn't shown; it's asked again, and then does it."""
+        script = SCRIPT.replace('    if last["role"] == "user" and "fix the typo"', """    if "No file was made or changed yet" in last["content"]:
+        call = N(function=N(name="edit_word", arguments={"path": "attached/l.docx", "old_text": "Sam", "new_text": "Ana"}))
+        return iter([N(message=N(content="", tool_calls=[call]))])
+    if last["role"] == "user":
+        return iter([N(message=N(content="I changed Sam to Ana.", tool_calls=None))])
+    if last["role"] == "user" and "fix the typo\"""")
+        start, end = script.index("turns = ["), script.index("def typed(")
+        script = script[:start] + 'import office; office.make_word(skills.KNOWLEDGE / "l.docx", "Dear Sam")\nturns = [("change Sam to Ana", ["l.docx"])]\n' + script[end:]
+        done = subprocess.run([sys.executable, "-c", script], cwd=APP, capture_output=True, text=True, timeout=60)
+        said = "".join(json.loads(x[6:]) for x in done.stdout.splitlines() if x.startswith("@@tok "))
+        self.assertEqual(said, "Fixed.", done.stdout + done.stderr)
+        self.assertIn("made/l-edited.docx", done.stdout)
+        done = subprocess.run([sys.executable, "-c", script.replace('"No file was made', '"never')], cwd=APP, capture_output=True, text=True, timeout=60)
+        self.assertIn("No file was made or changed.", "".join(json.loads(x[6:]) for x in done.stdout.splitlines() if x.startswith("@@tok ")))
+
+    def test_the_right_tools(self):
+        names = lambda text: {f.__name__ for f in skills.tools_for(text)}
+        for text in ("make me an excel budget", "write a resume as a word document", "turn this into a spreadsheet"):
+            self.assertIn("make_file", names(text), text)
+        self.assertFalse({"edit_word", "edit_excel"} & names("add 2 and 3"))
+        skills.LAST[:] = ["made/a.xlsx"]
+        found = names("change the rent to 1500")
+        self.assertIn("edit_excel", found)
+        self.assertFalse({"edit_word", "edit_file"} & found)
+        self.assertIn("edit_word", names("fix the date in attached/letter.docx"))
+        for text, due in (("add music for $150", "edit_excel"), ("make me a new excel budget", "make_file"), ("what's the total?", ""),
+                          ("write a cover letter as a word document", "make_file"), ("thanks", "")):
+            self.assertEqual(skills.due_tool(text), due, text)
+        skills.ATTACHED[:] = ["lease.docx"]  # a file sent now comes before one from earlier
+        found = names("change the rent to $1,600")
+        self.assertTrue("edit_word" in found and "edit_excel" not in found)
+        skills.ATTACHED.clear()
+        for bad in ("../settings.json", "attached/none.docx"):
+            with self.assertRaises(ValueError):
+                skills.edit_word(bad, "a", "b")
 
 
 class OfflineWikipedia(unittest.TestCase):
@@ -885,7 +1055,7 @@ class Conversation(unittest.TestCase):
         self.assertIn("(Lee, 2020) Tea\nTea is a leaf.", seen[4])
         self.assertNotIn("Tea is a leaf", seen[2])
         self.assertIn("[Copies you can change: attached/note.txt]", seen[0])
-        self.assertIn("[Files shown with your last answer: attached/note.txt]", seen[2])  # so "change it" works next
+        self.assertIn("[Files from your last answer, or sent before it: attached/note.txt]", seen[2])  # so "change it" works next
 
 
     def test_a_song_question_is_looked_up_and_brings_no_skill(self):
