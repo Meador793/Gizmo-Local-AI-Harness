@@ -596,6 +596,13 @@ def main():
         else:  # still working when the steps ran out: say so instead of stopping silently
             say(f"I stopped after {steps} steps. Say keep going to continue.")
             said.append(f"(Stopped after {steps} steps.)")
+        if due and not skills.GIVEN and said:  # whatever the model said
+            note = "No file was made or changed. Try asking for one change at a time."
+            if skills.APP:
+                print("@@tok " + json.dumps(f"\n\n{note}"), flush=True)
+            else:
+                say(note)
+            said.append(note)
         sources = sources or skills.FOUND
         if (checked or skills.FOUND) and said and skills.APP:  # written by code from the pages themselves; shown, not spoken
             answer = " ".join(said)

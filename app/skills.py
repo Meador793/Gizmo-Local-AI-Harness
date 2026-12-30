@@ -1281,7 +1281,7 @@ def edit_word(path: str, old_text: str = "", new_text: str = "") -> str:
     source, target = _edit_copy(path, (".docx",))
     done = office.change_word(source, target, str(old_text), str(new_text))
     EDITED[_inside(path)] = EDITED[source] = target
-    return (f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+    return (f"{done} The edited copy is {_give(target)}. The user sees it under your answer with a Save button, so don't repeat its contents or write a link to it."
             " If the user asked for more changes, make them now; then answer.")
 
 
@@ -1300,7 +1300,7 @@ def edit_excel(path: str, changes: str, sheet: str = "") -> str:
     source, target = _edit_copy(path, (".xlsx", ".xlsm"))
     done = office.change_excel(source, target, changes, str(sheet or ""))
     EDITED[_inside(path)] = EDITED[source] = target
-    return (f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+    return (f"{done} The edited copy is {_give(target)}. The user sees it under your answer with a Save button, so don't repeat its contents or write a link to it."
             " If the user asked for more changes, make them now; then answer.")
 
 

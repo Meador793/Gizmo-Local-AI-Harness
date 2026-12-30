@@ -548,6 +548,14 @@ class MakingOfficeFiles(unittest.TestCase):
         self.assertEqual(self.text("made/l.docx"), new.replace("# Lease", "# Lease", 1) + "\n\nBye")
         import docx
         self.assertEqual([r.text for r in docx.Document(skills.WORKSPACE / "made/l.docx").paragraphs[1].runs if r.bold], ["$1,600"])
+        # from the middle of a paragraph, with words that aren't in the file
+        old = "a month.\n\n| Fee | Amount |\n|---|---|\n| Late | $50 |\n[End of files]"
+        skills.edit_word("made/l.docx", old, old.replace("month", "year").replace("50", "55"))
+        self.assertIn("The rent is $1,600 a year.", self.text("made/l.docx"))
+        self.assertIn("| Late | $55 |", self.text("made/l.docx"))
+        with self.assertRaises(ValueError):
+            skills.edit_word("made/l.docx", "Not here\nBye", "Not there\nBye now")
+        self.assertNotIn("Bye now", self.text("made/l.docx"))
         skills.edit_word("made/l.docx", "| Pet | $20 |", "")
         self.assertNotIn("Pet", self.text("made/l.docx"))
         self.assertIn("(Kind: Music, Item: 150, Cost: 0", skills.edit_excel("made/p.xlsx", "add row: Music, 150, $0.00"))
@@ -580,6 +588,8 @@ class MakingOfficeFiles(unittest.TestCase):
         said = "".join(json.loads(x[6:]) for x in done.stdout.splitlines() if x.startswith("@@tok "))
         self.assertEqual(said, "Fixed.", done.stdout + done.stderr)
         self.assertIn("made/l-edited.docx", done.stdout)
+        done = subprocess.run([sys.executable, "-c", script.replace('"No file was made', '"never')], cwd=APP, capture_output=True, text=True, timeout=60)
+        self.assertIn("No file was made or changed.", "".join(json.loads(x[6:]) for x in done.stdout.splitlines() if x.startswith("@@tok ")))
 
     def test_the_right_tools(self):
         names = lambda text: {f.__name__ for f in skills.tools_for(text)}

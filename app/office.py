@@ -367,7 +367,7 @@ def _change_lines(doc, old, new, tag):
     want = [same(x) for x in old]
     spot = next((k for k in range(len(there)) if [x for x, _ in there[k:k + len(want)]] == want), None)
     if spot is None:
-        return 0
+        return _change_loose(doc, there, old, new, same, tag)
     elements, count = [e for _, e in there[spot:spot + len(want)]], 0
     last = elements[0]
     for what, a, b, c, d in difflib.SequenceMatcher(None, want, [same(x) for x in new], autojunk=False).get_opcodes():
@@ -388,6 +388,42 @@ def _change_lines(doc, old, new, tag):
         for e in elements[a + pairs:b]:
             count += 1
             _drop(e, tag) if e.tag == tag("w:p") else e.getparent().remove(e)
+    return count
+
+
+def _change_loose(doc, there, old, new, same, tag):
+    """The same when the lines don't match as a whole, such as a copy that starts in the middle of a paragraph: find each
+    changed line by itself. 0 when one of them isn't there."""
+    import difflib
+    count, last = 0, None
+
+    def find(line):
+        if isinstance(line, tuple):
+            return next((e for x, e in there if x == same(line)), None)
+        return next((e for x, e in there if isinstance(x, str) and same(line) and same(line) in x), None)
+
+    for what, a, b, c, d in difflib.SequenceMatcher(None, [same(x) for x in old], [same(x) for x in new], autojunk=False).get_opcodes():
+        if what == "equal":
+            last = find(old[b - 1])
+            continue
+        for i, line in enumerate(old[a:b]):
+            e, now = find(line), new[c + i] if c + i < d else None
+            if e is None:
+                return 0
+            if isinstance(line, tuple):
+                _write(e, now, tag) if now is not None else e.getparent().remove(e)
+            elif isinstance(now, tuple) or not _swap(e, line, now or "", tag):
+                return 0
+            elif not _said(e, tag):
+                _drop(e, tag)
+            last, count = e, count + 1
+        for line in new[c + b - a:d]:
+            if last is None or last.getparent() is None:
+                return 0
+            fresh = copy.deepcopy(last)
+            _write(fresh, line, tag)
+            last.addnext(fresh)
+            last, count = fresh, count + 1
     return count
 
 
