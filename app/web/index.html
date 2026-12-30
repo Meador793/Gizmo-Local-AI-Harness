@@ -215,7 +215,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
         <input type="file" id="skillfile" accept=".md" aria-label="Or choose a SKILL.md file"></div>
       <ul class="list" id="skilllist"></ul>
       <div class="drop" id="kdrop">Drop <b>files or pictures</b> for Gizmo to read: text, PDF, PNG or JPG.
-        <input type="file" id="kfile" multiple accept=".txt,.md,.csv,.json,.pdf,.png,.jpg,.jpeg,.webp" aria-label="Or choose files to add"></div>
+        <input type="file" id="kfile" multiple accept=".txt,.md,.csv,.tsv,.json,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.svg,.docx,.doc,.docm,.odt,.rtf,.pages,.xlsx,.xls,.xlsm,.ods,.numbers,.pptx,.ppt,.pptm,.odp,.key" aria-label="Or choose files to add"></div>
       <ul class="list" id="klist"></ul>
       <p class="hint">Attach puts a whole file into the conversation; the rest Gizmo searches when it helps. Paste a screenshot with Ctrl+V to attach it. Pictures are read by a brain that can see (Qwen 3.5, Gemma 3, Muse Glimmer 1.5 and others); if yours can't, Gizmo borrows one you have installed.</p>
     </div>
@@ -255,7 +255,7 @@ body.tall #talk{background-size:cover;background-repeat:no-repeat}
     <div id="ctx" aria-label="Files in the conversation"></div>
     <form id="say">
       <button type="button" class="line" id="clip" aria-label="Attach files to the conversation"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M21 11.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.3 3.3 0 014.7 4.7l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9"/></svg></button>
-      <input type="file" id="clipfile" multiple hidden accept=".txt,.md,.csv,.json,.pdf,.png,.jpg,.jpeg,.webp">
+      <input type="file" id="clipfile" multiple hidden accept=".txt,.md,.csv,.tsv,.json,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.svg,.docx,.doc,.docm,.odt,.rtf,.pages,.xlsx,.xls,.xlsm,.ods,.numbers,.pptx,.ppt,.pptm,.odp,.key">
       <input id="msg" autocomplete="off" placeholder="Gizmo is getting ready…" aria-label="Message to Gizmo" disabled>
       <button class="line" id="send" disabled>Send</button>
     </form>

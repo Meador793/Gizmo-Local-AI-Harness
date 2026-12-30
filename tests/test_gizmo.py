@@ -378,6 +378,75 @@ class ReadingPDFs(unittest.TestCase):
             pypdf.PdfReader = real
 
 
+class ReadingOfficeFiles(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(skills.READ, ignore_errors=True)
+        skills.KNOWLEDGE.mkdir(exist_ok=True)
+
+    def test_without_libreoffice(self):
+        """Modern Word, Excel and PowerPoint files are read anyway; for the others the user hears what to send instead."""
+        import datetime
+        import docx
+        import openpyxl
+        import pptx
+        real, skills.office_program = skills.office_program, lambda: None
+        page = docx.Document()
+        page.add_heading("Lease renewal", 1)
+        rows = page.add_table(2, 3).rows
+        for row, texts in zip(rows, (("Fee", "Amount", "When"), ("Late", "", "after the 5th"))):
+            for cell, text in zip(row.cells, texts):
+                cell.text = text
+        page.save(skills.KNOWLEDGE / "letter.docx")
+        book = openpyxl.Workbook()
+        book.active.append(["Started", "Pay", "Note"])
+        book.active.append([datetime.date(2024, 3, 5), None, "Nights, weekends"])
+        book.save(skills.KNOWLEDGE / "staff.xlsx")
+        deck = pptx.Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[1])
+        slide.shapes.title.text, slide.notes_slide.notes_text_frame.text = "Orchard plan", "Mention the budget"
+        deck.save(skills.KNOWLEDGE / "deck.pptx")
+        (skills.KNOWLEDGE / "old.doc").write_bytes(b"old")
+        skills.ATTACHED[:] = ["letter.docx", "staff.xlsx", "deck.pptx", "old.doc"]
+        try:
+            skills.prepare_knowledge(lambda path: None, only=set(skills.ATTACHED))
+            text = skills.attached_text()
+        finally:
+            skills.office_program = real
+            skills.ATTACHED.clear()
+        for part in ("# Lease renewal", "| Late |  | after the 5th |", '2024-03-05,,"Nights, weekends"', "Orchard plan", "Speaker notes: Mention the budget",
+                     "save it as Word (.docx)"):
+            self.assertIn(part, text)
+
+    @unittest.skipUnless(shutil.which("soffice"), "needs LibreOffice")
+    def test_a_wide_spreadsheet_keeps_its_rows(self):
+        book = skills.KNOWLEDGE / "büdget 1.ods"
+        wide = ",".join(f"Month number {i}" for i in range(30)) + "\n" + ",".join(str(1000 + i) for i in range(30)) + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "b.csv").write_text(wide)
+            subprocess.run(["soffice", f"-env:UserInstallation=file://{tmp}/p", "--headless", "--convert-to", "ods", "--outdir", tmp, f"{tmp}/b.csv"],
+                           check=True, capture_output=True)
+            shutil.copy(Path(tmp) / "b.ods", book)
+        skills.prepare_knowledge(lambda path: None, only={book.name})
+        self.assertIn(wide.strip(), (skills.READ / (book.name + ".txt")).read_text(encoding="utf-8"))
+
+    def test_pictures_without_a_model_that_sees(self):
+        """Their words are read anyway, and kinds a model can't take become JPEG."""
+        from PIL import Image, ImageDraw, ImageFont
+        page = Image.new("RGB", (900, 200), "white")
+        ImageDraw.Draw(page).text((40, 60), "Gate code changes Friday", font=ImageFont.load_default(48), fill=0)
+        page.save(skills.KNOWLEDGE / "note.tiff")
+        skills.prepare_knowledge(lambda path: None, only={"note.tiff"})
+        self.assertIn("Gate code changes Friday", (skills.READ / "note.tiff.txt").read_text(encoding="utf-8"))
+        self.assertEqual(skills.smaller(skills.KNOWLEDGE / "note.tiff").suffix, ".jpg")
+
+    def test_the_window_offers_what_the_engine_reads(self):
+        page, script = ((APP / "web" / n).read_text(encoding="utf-8") for n in ("index.html", "gizmo.js"))
+        kinds = re.compile(re.search(r"const KINDS = /(.+)/i;", script)[1])
+        for offered in re.findall(r'accept="(\.txt[^"]+)"', page):
+            self.assertEqual(set(offered.split(",")), skills.TEXT | skills.PICTURES | skills.OFFICE | {".pdf", ".svg"})
+            self.assertTrue(all(kinds.search("a" + kind) for kind in offered.split(",")))
+
+
 class OfflineWikipedia(unittest.TestCase):
     def setUp(self):
         import refs

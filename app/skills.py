@@ -598,10 +598,110 @@ def typed():
 KNOWLEDGE = HERE / "knowledge"  # files and pictures the user added
 READ = KNOWLEDGE / ".read"  # text taken from PDFs and pictures, so each is read only once
 SKILLS = HERE / "skills"  # one folder per skill, each with a SKILL.md
-TEXT = {".txt", ".md", ".csv", ".json"}
-PICTURES = {".png", ".jpg", ".jpeg", ".webp"}
+TEXT = {".txt", ".md", ".csv", ".tsv", ".json"}
+SEEN = {".png", ".jpg", ".jpeg", ".webp"}  # what models take as they are
+PICTURES = SEEN | {".gif", ".bmp", ".tif", ".tiff"}
+SHEETS = {".xlsx", ".xls", ".xlsm", ".ods", ".numbers"}
+OFFICE = SHEETS | {".docx", ".doc", ".docm", ".odt", ".rtf", ".pages", ".pptx", ".ppt", ".pptm", ".odp", ".key"}
 COMMON = {"the", "and", "for", "are", "was", "what", "with", "that", "this", "you", "your", "have", "from",
           "how", "can", "does", "about", "tell", "my", "is", "of", "to", "in", "on", "it", "do", "me"}
+
+
+def office_program():
+    """LibreOffice, which opens Office files for Gizmo, or None. LiteParse looks for it on the PATH, so its folder goes there."""
+    import shutil
+    if not (found := shutil.which("soffice")):
+        places = [Path(os.environ.get(v, "")) / "LibreOffice/program/soffice.exe" for v in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(v)] \
+            + [Path(a) / "LibreOffice.app/Contents/MacOS/soffice" for a in ("/Applications", Path.home() / "Applications")]
+        found = next((str(p) for p in places if p.exists()), None)
+        if found:
+            os.environ["PATH"] += os.pathsep + str(Path(found).parent)
+    return found
+
+
+def read_sheets(path):
+    """Every sheet's cells as CSV. (LiteParse reads the printed pages, which cuts wide tables apart.)"""
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tmp = Path(tmp)
+        copy = tmp / ("book" + path.suffix.lower())
+        copy.write_bytes(path.read_bytes())
+        # its own profile, so it works while the user has LibreOffice open; -1 at the end means every sheet
+        subprocess.run([office_program(), "-env:UserInstallation=" + (tmp / "profile").as_uri(), "--headless", "--convert-to",
+                        "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1", "--outdir", str(tmp / "out"), str(copy)],
+                       timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        sheets = sorted((tmp / "out").glob("*.csv"), key=lambda f: f.stat().st_mtime_ns)  # in the workbook's order
+        return "\n\n".join(f"## Sheet: {f.stem.removeprefix('book-')}\n{f.read_text(encoding='utf-8', errors='replace').strip()}" for f in sheets)
+
+
+def read_modern(path):
+    """Word, Excel and PowerPoint files (2007 and newer), for people without LibreOffice."""
+    kind = path.suffix.lower()
+    table = lambda rows: "\n".join("| " + " | ".join(" ".join(c.split()) for c in row) + " |" + ("\n|" + "---|" * len(row) if i == 0 else "")
+                                   for i, row in enumerate(rows))
+    if kind in (".xlsx", ".xlsm"):
+        import csv
+        import io
+        import openpyxl
+        book, parts = openpyxl.load_workbook(path, read_only=True, data_only=True), []
+        for sheet in book.worksheets:
+            out = io.StringIO()
+            for row in sheet.iter_rows(values_only=True):
+                if any(v is not None for v in row):
+                    csv.writer(out, lineterminator="\n").writerow(
+                        [v.isoformat(" ").removesuffix(" 00:00:00") if hasattr(v, "year") and hasattr(v, "hour") else v for v in row])
+            parts.append(f"## Sheet: {sheet.title}\n{out.getvalue().strip()}")
+        book.close()  # Windows can't replace or delete a file that is still open
+        return "\n\n".join(parts)
+    if kind == ".docx":
+        import docx
+        from docx.table import Table
+        parts = []
+        for block in docx.Document(str(path)).iter_inner_content():
+            if isinstance(block, Table):
+                parts.append(table([[c.text for c in row.cells] for row in block.rows]))
+            elif block.text.strip():
+                style = (block.style.name if block.style else "") or ""
+                level = re.fullmatch(r"Heading (\d)", style)
+                parts.append(("#" * int(level[1]) + " " if level else "- " if style.startswith("List") else "") + block.text.strip())
+        return "\n\n".join(parts)
+    if kind in (".pptx", ".pptm"):
+        import pptx
+
+        def said(shapes):
+            for shape in shapes:
+                if hasattr(shape, "shapes"):  # a group
+                    yield from said(shape.shapes)
+                elif getattr(shape, "has_table", False):
+                    yield table([[c.text for c in row.cells] for row in shape.table.rows])
+                elif shape.has_text_frame and shape.text_frame.text.strip():
+                    yield shape.text_frame.text.strip()
+        return "\n\n".join("\n".join([f"## Slide {i}", *said(slide.shapes)]
+                                     + ([f"Speaker notes: {slide.notes_slide.notes_text_frame.text}"] if slide.has_notes_slide and slide.notes_slide.notes_text_frame else []))
+                           for i, slide in enumerate(pptx.Presentation(str(path)).slides, 1))
+    return ""
+
+
+def read_office(path):
+    if not office_program():
+        return read_modern(path)
+    if path.suffix.lower() in SHEETS:
+        return read_sheets(path)
+    from liteparse import LiteParse
+    return LiteParse(output_format="markdown", image_mode="off", keep_headers_footers=True, max_pages=10000, quiet=True,
+                     ocr_enabled=(HERE / "ocr/eng.traineddata").exists(), tessdata_path=str(HERE / "ocr"), dpi=150).parse(str(path)).text
+
+
+def read_picture_words(path):
+    """The words in a picture, without an AI model."""
+    try:
+        from liteparse import LiteParse
+        return LiteParse(output_format="text", quiet=True, ocr_enabled=(HERE / "ocr/eng.traineddata").exists(),
+                         tessdata_path=str(HERE / "ocr"), dpi=150).parse(str(path)).text.strip()
+    except Exception as error:
+        print("LiteParse:", error)
+        return ""
 
 
 def read_pdf(path):
@@ -646,9 +746,13 @@ def prepare_knowledge(describe, pictures=True, only=None):
         try:
             if kind == ".pdf":
                 text = read_pdf(f)
+            elif kind in OFFICE:
+                text = read_office(f)
+            elif kind == ".svg":
+                text = read_picture_words(f)
             elif kind in PICTURES and pictures:
                 print("Reading picture:", f.name)
-                text = describe(f)
+                text = describe(f) or read_picture_words(f)
             else:
                 continue
         except Exception as error:  # one bad file shouldn't stop Gizmo
@@ -694,6 +798,8 @@ def attached_text(limit=24000):
         f = KNOWLEDGE / Path(name).name  # names come from the app: never leave the folder
         source = f if f.suffix.lower() in TEXT else READ / (f.name + ".txt")
         body = (source.read_text(encoding="utf-8", errors="replace") if source.exists()
+                else "(Gizmo couldn't read this kind of file. Ask the user to save it as Word (.docx), Excel (.xlsx), PowerPoint (.pptx) or PDF "
+                     "and send that instead.)" if f.suffix.lower() in OFFICE
                 else "(Gizmo could not read this file.)")
         parts.append(f"### {f.name}\n{body}")
     return "\n\n".join(parts)[:limit]
@@ -704,7 +810,7 @@ def smaller(path, most=1536):
     try:
         from PIL import Image, ImageOps
         with Image.open(path) as opened:
-            if max(opened.size) <= most:
+            if max(opened.size) <= most and path.suffix.lower() in SEEN:
                 return path
             copy = READ / f"{path.name}.{path.stat().st_mtime_ns}.jpg"
             if not copy.exists():
@@ -1141,7 +1247,9 @@ def edit_picture(path: str, rotate: float = 0, crop: str = "", width: int = 0, h
         image = ImageEnhance.Color(image).enhance(0)
     image = ImageEnhance.Contrast(ImageEnhance.Brightness(image).enhance(float(brightness))).enhance(float(contrast))
     kind = "." + format.lower().strip(". ").replace("jpeg", "jpg") if format else source.suffix.lower()
-    if kind not in PICTURES:
+    if not format and kind not in SEEN:
+        kind = ".png"
+    if kind not in SEEN:
         raise ValueError("format must be png, jpg or webp")
     if kind in (".jpg", ".jpeg"):
         flat = Image.new("RGB", image.size, "white")  # JPEG has no see-through parts

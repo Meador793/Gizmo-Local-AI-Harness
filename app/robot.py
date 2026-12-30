@@ -265,13 +265,13 @@ def main():
     def describe(path):
         eyes = seeing_model()
         if not eyes:
-            say(f"I couldn't read {path.name}: none of your models can see pictures. Add one that can, for example "
+            say(f"I can only read the words in {path.name}: none of your models can see pictures. Add one that can, for example "
                 "with this in PowerShell or Terminal: ollama pull gemma3:4b")
             return None
         print(f"Reading {path.name} with {eyes}…" if eyes != MODEL else f"Reading {path.name}…")
         ask = ("Write out all the text in this picture exactly, then describe what it shows in detail: what is on the "
                "screen, what is highlighted or selected, and any errors or warnings.")
-        return patient.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [path]}],
+        return patient.chat(model=eyes, messages=[{"role": "user", "content": ask, "images": [skills.smaller(path, 100000)]}],
                             keep_alive=KEEP if eyes == MODEL else 0,  # a helper model leaves memory right after
                             **(no_think if eyes == MODEL else {})).message.content
 

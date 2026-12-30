@@ -671,20 +671,20 @@ async function work(what, fn) {  // one import at a time
   try { await fn(); } catch (e) { say(e.message || `Couldn't add ${what}.`); log((e.message || e) + '\n'); }
   finally { busy = false; }
 }
-const KINDS = /\.(txt|md|csv|json|pdf|png|jpe?g|webp)$/i;
+const KINDS = /\.(txt|md|[ct]sv|json|pdf|png|jpe?g|webp|gif|bmp|tiff?|svg|doc|doc[xm]|odt|rtf|pages|xls[xm]?|ods|numbers|ppt[xm]?|odp|key)$/i;
 const addKnowledge = (files, attach) => work('those files', async () => {
   let ok = files.filter(f => KINDS.test(f.rel) && f.file.size < 200e6);
-  if (!ok.length) { say('Gizmo reads text, Markdown, CSV, JSON, PDF, PNG, JPG and WebP files.'); return; }
+  if (!ok.length) { say('Gizmo reads text, PDF, Word, Excel, PowerPoint, Pages, Numbers, Keynote and picture files.'); return; }
   if (attach && ok.length > MAX_FILES) { ok = ok.slice(0, MAX_FILES); say(`Adding the first ${MAX_FILES}: that's the most for one message.`); }
   const names = [];
   for (const [i, f] of ok.entries()) {
     say(`Adding ${i + 1} of ${ok.length}…`);
     names.push((await upload('knowledge', f.rel.split('/').pop(), f.file)).name);
   }
-  ok.forEach((f, i) => { if (/^image\//.test(f.file.type)) thumbs[names[i]] = URL.createObjectURL(f.file); });
+  ok.forEach((f, i) => { if (/^image\/(?!tiff)/.test(f.file.type)) thumbs[names[i]] = URL.createObjectURL(f.file); });
   if (attach) setAttached([...attached, ...names]); else refresh();
   say(attach ? `Added ${names.length} file${names.length > 1 ? 's' : ''} to your next message.`
-    : `Added ${names.length} item${names.length > 1 ? 's' : ''}. Gizmo reads pictures and PDFs when it restarts.`);
+    : `Added ${names.length} item${names.length > 1 ? 's' : ''}. Gizmo reads documents when it restarts.`);
 });
 const addSkills = files => work('that skill', async () => {
   const roots = files.filter(f => /(^|\/)SKILL\.md$/i.test(f.rel)).map(f => f.rel.slice(0, -'SKILL.md'.length));
