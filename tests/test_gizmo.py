@@ -413,7 +413,7 @@ class ReadingOfficeFiles(unittest.TestCase):
         finally:
             skills.office_program = real
             skills.ATTACHED.clear()
-        for part in ("# Lease renewal", "| Late |  | after the 5th |", '2024-03-05,,"Nights, weekends"', "Orchard plan", "Speaker notes: Mention the budget",
+        for part in ("# Lease renewal", "| Late |  | after the 5th |", "A2=2024-03-05 | C2=Nights, weekends", "Orchard plan", "Speaker notes: Mention the budget",
                      "save it as Word (.docx)"):
             self.assertIn(part, text)
 
@@ -531,9 +531,14 @@ class MakingOfficeFiles(unittest.TestCase):
         """Real misses by a 4B model: Markdown in cells, a typed total, a value in the wrong column."""
         skills.make_file("p.xlsx", "## Sheet: P\n\n| Kind | Item | Cost |\n|---|---|---|\n| **Food** | Cake | $30.00 |\n| | Ice | $50.00 |\n| **Total** | | **$80.00** |")
         self.assertEqual(self.text("made/p.xlsx"), "## Sheet: P\nKind,Item,Cost\nFood,Cake,30\n,Ice,50\nTotal,,=SUM(C2:C3)")
-        self.assertIn("add up to 3", skills.make_file("q.xlsx", "A,B\nx,1\ny,2\nTotal,4"))
+        self.assertIn("add up to 3; that is corrected", skills.make_file("q.xlsx", "A,B\nx,1\ny,2\nTotal,4"))
+        self.assertIn("Check C4", skills.make_file("q2.xlsx", "A,B,C\nx,1,5\ny,2,5\nTotal,,4"))
+        with self.assertRaisesRegex(ValueError, "row 4 is the total"):
+            skills.edit_excel("made/q.xlsx", "A4 = Lena")
         skills.make_file("r.xlsx", "Kind,Item,Cost\nFood,Cake,$3\nFood,Ice,$5\nTOTAL,$8")  # the total under the wrong column
         self.assertTrue(self.text("made/r.xlsx").endswith("TOTAL,,=SUM(C2:C3)"))
+        self.assertIn("(Kind: Music, Cost: 150", skills.edit_excel("r.xlsx", "add row: Music, 150", "Sheet9"))  # no item, wrong folder, wrong sheet
+        skills.edit_excel("made/r.xlsx", "delete row 4")
         said = skills.edit_excel("made/r.xlsx", "B2 = Pie, C2 = 24, C4 = =SUM(C2:C3)")  # all on one line
         self.assertIn("B2 (Item): Cake → Pie; C2 (Cost): 3 → 24", said)
         skills.make_file("l.docx", "# Lease\n\nThe rent is **$1,480** a month.\n\n| Fee | Amount |\n|---|---|\n| Late | $35 |\n| Pet | $20 |\n\nBye")
@@ -546,6 +551,20 @@ class MakingOfficeFiles(unittest.TestCase):
         skills.edit_word("made/l.docx", "| Pet | $20 |", "")
         self.assertNotIn("Pet", self.text("made/l.docx"))
         self.assertIn("(Kind: Music, Item: 150, Cost: 0", skills.edit_excel("made/p.xlsx", "add row: Music, 150, $0.00"))
+
+    def test_a_second_change_keeps_the_first(self):
+        """A 9B model named the first version again in the next message; the change before must not get lost."""
+        self.office.make_word(skills.WORKSPACE / "attached/l.docx", "Rent $1\n\nFee $2")
+        skills.edit_word("attached/l.docx", "$1", "$3")
+        skills.hand_over()
+        skills.edit_word("attached/l.docx", "$2", "$4")
+        self.assertEqual(skills.GIVEN, ["made/l-edited-2.docx"])
+        self.assertEqual(self.text("made/l-edited-2.docx"), "Rent $3\n\nFee $4")
+        self.assertIn("Fee $4", skills.read_file("attached/l.docx"))
+        skills.hand_over()
+        skills.LAST[:] = ["attached/l.docx"]  # the user sends the first version again: now that's the one meant
+        skills.edit_word("attached/l.docx", "$1", "$9")
+        self.assertIn("Rent $9\n\nFee $2", self.text(skills.GIVEN[0]))
 
     def test_a_change_that_was_only_claimed(self):
         """A 4B model said it had changed a letter without doing it. That isn't shown; it's asked again, and then does it."""

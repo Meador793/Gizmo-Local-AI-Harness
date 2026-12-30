@@ -289,6 +289,8 @@ def _totals(sheet):
     if last < 4 or not any(isinstance(c.value, str) and TOTAL.match(c.value) for c in sheet[last]):
         return ""
     wrong = []
+    # with numbers in one column only, there is nothing else the total could mean
+    single = sum(any(type(sheet.cell(r, c).value) in (int, float) for r in range(2, last)) for c in range(1, sheet.max_column + 1)) == 1
     for cell in sheet[last]:
         above = [sheet.cell(r, cell.column).value for r in range(2, last)]
         numbers = [v for v in above if isinstance(v, (int, float))]
@@ -296,6 +298,9 @@ def _totals(sheet):
             continue
         letter = get_column_letter(cell.column)
         if abs(sum(numbers) - cell.value) < .005:
+            cell.value = f"=SUM({letter}2:{letter}{last - 1})"
+        elif single:
+            wrong.append(f" You wrote {cell.value} as the total, but the numbers add up to {round(sum(numbers), 2)}; that is corrected.")
             cell.value = f"=SUM({letter}2:{letter}{last - 1})"
         else:
             wrong.append(f" Check {cell.coordinate}: it says {cell.value}, but the numbers above it add up to {round(sum(numbers), 2)}.")
@@ -555,6 +560,13 @@ def _fill(sheet, row, values, like):
     """Put values in a row that looks like another one; a cell left out gets that row's formula."""
     from openpyxl.formula.translate import Translator
     blocked = False
+    # "Music, 150" under Category | Item | Cost: a number left under words goes to the next column that holds numbers
+    kinds = {c: {type(_value(v)[0]) in (int, float) for r in range(2, sheet.max_row + 1) if r != row and (v := sheet.cell(r, c).value) not in (None, "")
+                 and not str(v).startswith("=")} for c in range(1, sheet.max_column + 1)}
+    if values and len(values) < sheet.max_column and type(_value(values[-1])[0]) in (int, float) and kinds.get(len(values)) == {False}:
+        better = next((c for c in range(len(values) + 1, sheet.max_column + 1) if True in kinds[c]), None)
+        if better:
+            values = values[:-1] + [""] * (better - len(values)) + values[-1:]
     for c in range(1, max(len(values), sheet.max_column) + 1):
         cell, model = sheet.cell(row, c), sheet.cell(like, c) if like else None
         if type(cell).__name__ == "MergedCell":
@@ -584,6 +596,8 @@ def change_excel(source, target, changes, sheet=""):
         raise ValueError("this workbook has no sheets that can be read")
     page = next((s for s in book.worksheets if s.title.lower() == sheet.strip().lower()), None) if sheet.strip() else \
         book.active if book.active in book.worksheets else book.worksheets[0]
+    if page is None and len(book.worksheets) == 1:
+        page = book.worksheets[0]  # a guessed name, and only one it can be
     if page is None:
         raise ValueError(f"there is no sheet called {sheet}; there is {', '.join(s.title for s in book.worksheets)}")
     said, blocked = [], False
@@ -600,6 +614,8 @@ def change_excel(source, target, changes, sheet=""):
                 if type(cell).__name__ == "MergedCell":
                     raise ValueError("that cell is part of a merged one; change its top left cell")
                 was, value = cell.value, m[3].strip()
+                if isinstance(was, str) and TOTAL.match(was) and value and not TOTAL.match(_clean(value).strip('"')):
+                    raise ValueError(f'row {cell.row} is the total. To put something new in the list, write "add row: ..." and it goes above the total')
                 blocked |= _put(cell, _clean(value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value))
                 name = page.cell(1, cell.column).value if cell.row > 1 else None
                 said.append(f"{cell.coordinate}{f' ({name})' if isinstance(name, str) else ''}: {_shown(was) if was is not None else '(empty)'} → {_shown(cell.value) if cell.value is not None else '(empty)'}")

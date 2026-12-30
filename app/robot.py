@@ -477,8 +477,8 @@ def main():
 
     def reply(text):
         import refs
-        asked, sent = text, bool(skills.ATTACHED)
-        checked = skills.APP and not sent and not skills.due_tool(asked) and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked))) and not skills.skills_for(asked)
+        asked, sent, due = text, bool(skills.ATTACHED), skills.due_tool(text)  # before the files are taken off the message
+        checked = skills.APP and not sent and not due and skills.SETTINGS.get("references", True) and (refs.is_factual(asked) or bool(skills.league(asked))) and not skills.skills_for(asked)
         sources, library = [], list
         if checked:
             print("Reading sources to check this against…", flush=True)
@@ -502,10 +502,11 @@ def main():
         if skills.use_skill in extra.get("tools", ()):
             hint += ("\n[Before a task one of these skills covers, read it with use_skill, then follow it:\n"
                      + "\n".join(f"- {name}: {desc[:300]}" for name, desc in skills.skills_for(asked)) + "]")
-        due = skills.DUE if skills.DUE in {f.__name__ for f in extra.get("tools", ())} else ""
+        due = due if due in {getattr(f, "__name__", "") for f in extra.get("tools", ())} else ""
         if due:
             hint += (f"\n[The user wants a file. Call {due} for it now; nothing is made or changed until you do."
-                     + (" For a whole new version, such as a translation, use make_file instead." if due != "make_file" else "") + "]")
+                     + (" For a whole new version, such as a translation, use make_file instead." if due != "make_file" else "")
+                     + (" Put every change in one call, one on each line, for example:\nC2 = 24\nadd row: Lena, Packer, 20, 25" if due == "edit_excel" else "") + "]")
         messages = [{"role": "system", "content": prompt}, *before,
                     {"role": "user", "content": text + (f"\n\n{hint}" if hint else ""), **({"images": pictures} if pictures else {})}]
         said, worked, done, nudged = [], 0, None, 0

@@ -1019,6 +1019,7 @@ def read_file(path: str) -> str:
     target = _inside(path)
     if target.suffix.lower() in OFFICE:
         import office
+        target = EDITED.get(target) or _current(path)
         text = office.grid(target) if target.suffix.lower() in (".xlsx", ".xlsm") else read_office(target)
         return text[:60000] or "This kind of file can't be read. Ask the user to save it as .docx, .xlsx or PDF."
     return _inside(path).read_text(encoding="utf-8", errors="replace")[:60000]
@@ -1238,9 +1239,22 @@ def edit_picture(path: str, rotate: float = 0, crop: str = "", width: int = 0, h
     return f"Made {_give(target)}, {image.width} by {image.height} pixels. The user sees it under your answer."
 
 
+def _current(path):
+    """The Word or Excel file a model means. After a change it often names the first version again, which would lose that
+    change, so the newest copy is used; also when it has the right name in the wrong folder."""
+    source = _inside(path)
+    newest = next((f for p in reversed(LAST) if (f := _inside(p)).is_file() and f.suffix == source.suffix
+                   and re.sub(r"-edited(-\d+)?$", "", f.stem) == re.sub(r"-edited(-\d+)?$", "", source.stem)), None)
+    if newest and source not in EDITED and source not in [_inside(p) for p in GIVEN]:
+        return newest
+    if not source.is_file():
+        return next((f for d in ("made", "attached") if (f := _inside(d) / source.name).is_file()), source)
+    return source
+
+
 def _edit_copy(path, kinds):
     """(file to read, file to write) for a change: the user's file stays as it is, and one answer makes one edited copy."""
-    source = _inside(path)
+    source = _current(path)
     if source.suffix.lower() not in kinds:
         raise ValueError(f"this only changes {' and '.join(kinds)} files. For an older kind, read it and make a new one with make_file")
     if not source.is_file():
@@ -1266,8 +1280,9 @@ def edit_word(path: str, old_text: str = "", new_text: str = "") -> str:
     import office
     source, target = _edit_copy(path, (".docx",))
     done = office.change_word(source, target, str(old_text), str(new_text))
-    EDITED[_inside(path)] = target
-    return f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+    EDITED[_inside(path)] = EDITED[source] = target
+    return (f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+            " If the user asked for more changes, make them now; then answer.")
 
 
 def edit_excel(path: str, changes: str, sheet: str = "") -> str:
@@ -1284,8 +1299,9 @@ def edit_excel(path: str, changes: str, sheet: str = "") -> str:
     import office
     source, target = _edit_copy(path, (".xlsx", ".xlsm"))
     done = office.change_excel(source, target, changes, str(sheet or ""))
-    EDITED[_inside(path)] = target
-    return f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+    EDITED[_inside(path)] = EDITED[source] = target
+    return (f"{done} The edited copy is {_give(target)}. The user sees it under your answer, so don't repeat its contents."
+            " If the user asked for more changes, make them now; then answer.")
 
 
 def lend(names):
@@ -1453,9 +1469,10 @@ def due_tool(text):
 def tools_for(text):
     """Only the tools a message is about: a small model given every tool calls them at random."""
     import mcp_host
-    global ASKED, FAILED, WEB_READ, DUE
-    ASKED, FAILED, WEB_READ, DUE = text, False, False, ""
-    FOUND.clear()
+    global ASKED, FAILED, WEB_READ
+    if text:  # not for the warm-up at the start, which may run beside the first message
+        ASKED, FAILED, WEB_READ = text, False, False
+        FOUND.clear()
     names = {n for pattern, found in TOPICS if re.search(pattern, text, re.I) for n in found}
     if SETTINGS.get("agent"):  # Agent mode: the workspace tools on every message, so any request can become a task
         names |= {"list_files", "read_file", "edit_file", "write_file", "run_command", "make_file", "show_file"}
@@ -1468,10 +1485,9 @@ def tools_for(text):
         names |= {"read_file", "edit_file", "make_file", "show_file"}
         if any(Path(n).suffix.lower() in (".dash", ".csv", ".json") for n in here):
             names |= {"make_dashboard"}
-    DUE = due_tool(text)
     office = _office_here(text)
-    if DUE:
-        names |= {DUE, "make_file", "read_file"}
+    if due := due_tool(text):
+        names |= {due, "make_file", "read_file"}
     if office:  # also for a question about one: the answer may need a cell looked up
         names |= {"read_file"} | ({"edit_word"} if ".docx" in office and CHANGE.search(text) else set()) \
             | ({"edit_excel"} if office & {".xlsx", ".xlsm"} and CHANGE.search(text) else set())
@@ -1515,7 +1531,6 @@ WEB_TOOLS = ("get_weather", "get_stocks", "get_news", "get_games", "web_search",
 
 CORRECTION = TOPICS[-1][0]
 FOUND = []  # in this turn: what web_search turned up
-DUE = ""  # in this turn: the tool that a clear request for a Word or Excel file needs
 FAILED = WEB_READ = False  # in this turn: a tool failed; something from the internet was read
 
 
